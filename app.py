@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
+import time
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -68,12 +71,70 @@ class AdminJsonImportRequest(BaseModel):
 def create_app(db_path: str | None = None, database_url: str | None = None) -> FastAPI:
     app = FastAPI(title="Discord Musik-KO-Turnier", version="1.0.0")
     db = Database(db_path=db_path, database_url=database_url)
+    preview_cache: dict[str, tuple[float, dict[str, str]]] = {}
+
+    def _lookup_audio_preview(song: dict[str, Any]) -> dict[str, str]:
+        cache_key = f"{song.get('id')}:{song.get('artist')}:{song.get('title')}:{song.get('url')}"
+        now = time.time()
+        cached = preview_cache.get(cache_key)
+        if cached and (now - cached[0]) < 1200:  # 20 Min. Cache (Deezer-Preview-Links laufen nach ~1h ab)
+            return cached[1]
+
+        result = {"preview_url": "", "cover_url": song.get("thumbnail") or ""}
+        try:
+            with httpx.Client(timeout=6.0) as client:
+                # 1. Direkt per Deezer-Track-ID, falls URL von Deezer stammt
+                dz_match = re.search(r"deezer\.com/(?:[a-z]{2}/)?track/(\d+)", song.get("url") or "", re.I)
+                if dz_match:
+                    resp = client.get(f"https://api.deezer.com/track/{dz_match.group(1)}")
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        if data.get("preview"):
+                            result["preview_url"] = data["preview"]
+                            result["cover_url"] = (
+                                (data.get("album") or {}).get("cover_medium") or result["cover_url"]
+                            )
+
+                # 2. Suche über Deezer Public API (Artist + Titel)
+                query = f"{song.get('artist', '')} {song.get('title', '')}".strip()
+                if not result["preview_url"] and query:
+                    resp = client.get("https://api.deezer.com/search", params={"q": query, "limit": 1})
+                    if resp.status_code == 200:
+                        items = resp.json().get("data") or []
+                        if items and items[0].get("preview"):
+                            result["preview_url"] = items[0]["preview"]
+                            result["cover_url"] = (
+                                (items[0].get("album") or {}).get("cover_medium") or result["cover_url"]
+                            )
+
+                # 3. Fallback: iTunes Public Search API (ebenfalls 30s Preview ohne API-Key)
+                if not result["preview_url"] and query:
+                    resp = client.get(
+                        "https://itunes.apple.com/search",
+                        params={"term": query, "media": "music", "limit": 1},
+                    )
+                    if resp.status_code == 200:
+                        items = resp.json().get("results") or []
+                        if items and items[0].get("previewUrl"):
+                            result["preview_url"] = items[0]["previewUrl"]
+                            art = items[0].get("artworkUrl100") or ""
+                            if art:
+                                result["cover_url"] = art.replace("100x100bb", "300x300bb")
+        except Exception:
+            pass
+
+        preview_cache[cache_key] = (now, result)
+        return result
 
     def verify_admin(x_admin_password: str | None) -> None:
         if settings.admin_password and (x_admin_password or "") != settings.admin_password:
             raise HTTPException(status_code=403, detail="Falsches Admin-Passwort.")
 
     # --- Public Tournament API ---
+    @app.get("/api/health")
+    def health_check() -> dict[str, str]:
+        return {"status": "ok"}
+
     @app.get("/api/tournament")
     def get_tournament() -> dict[str, Any]:
         cfg = db.get_settings()
@@ -114,6 +175,14 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             "discord_bot_configured": bool(settings.discord_token),
             "admin_password_required": bool(settings.admin_password),
         }
+
+    @app.get("/api/songs/{song_id}/preview")
+    def get_song_preview(song_id: int) -> dict[str, str]:
+        songs = db.get_songs()
+        song = next((s for s in songs if s["id"] == song_id), None)
+        if not song:
+            raise HTTPException(status_code=404, detail="Song nicht gefunden.")
+        return _lookup_audio_preview(song)
 
     @app.post("/api/participants")
     def join_or_resume_participant(payload: JoinRequest) -> dict[str, Any]:

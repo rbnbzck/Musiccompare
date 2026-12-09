@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Discord Musik-KO-Turnier</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
   <div class="bg-glow bg-glow-1"></div>
@@ -72,7 +72,7 @@
             type="text"
             id="username-input"
             class="input"
-            placeholder="Dein Discord-Name (z. B. Robin)"
+            placeholder="Dein Discord-Name"
             minlength="2"
             maxlength="40"
             required
@@ -99,6 +99,11 @@
             <span class="progress-text" id="progress-text">0 / 63 (0%)</span>
           </div>
           <div class="stage-actions">
+            <div class="volume-control" title="Lautstärke der Hörproben anpassen">
+              <button type="button" class="btn-vol-icon" id="btn-mute-toggle" aria-label="Stummschalten">🔊</button>
+              <input type="range" id="volume-slider" min="0" max="100" value="40" aria-label="Lautstärke" />
+              <span class="volume-pct" id="volume-pct">40%</span>
+            </div>
             <button class="btn btn-secondary btn-sm" id="btn-undo" title="Letzte Wahl rückgängig (Z)">↩️ Zurück</button>
             <button class="btn btn-secondary btn-sm" id="btn-open-bracket">🌳 Baum ansehen</button>
           </div>
@@ -226,7 +231,7 @@
         <h2>Admin-Bereich</h2>
         <p class="muted">Verwalte Lieder, lade Demo-Daten, importiere Listen oder gib den Gesamtsieger frei.</p>
         <form id="admin-login-form" class="join-form">
-          <input type="password" id="admin-pw-input" class="input" placeholder="Admin-Passwort (Standard: admin)" required />
+          <input type="password" id="admin-pw-input" class="input" placeholder="Admin-Passwort" required />
           <button type="submit" class="btn btn-primary">Einloggen</button>
         </form>
       </div>
@@ -355,7 +360,7 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
   <script src="https://open.spotify.com/embed/iframe-api/v1" async></script>
 </body>
 </html>

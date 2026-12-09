@@ -2,6 +2,7 @@
 
 const STORAGE_USER_KEY = "ko_music_participant_v1";
 const STORAGE_ADMIN_KEY = "ko_music_admin_pw_v1";
+const STORAGE_VOLUME_KEY = "ko_music_volume_v1";
 
 const state = {
   tournament: null,
@@ -14,14 +15,26 @@ const state = {
   results: null,
   adminPassword: sessionStorage.getItem(STORAGE_ADMIN_KEY) || "",
   activeView: "arena",
+  volume: Number(localStorage.getItem(STORAGE_VOLUME_KEY) ?? 0.4),
+  lastNonZeroVolume: 0.4,
 };
 
-// --- Spotify & YouTube Player Steuerung (beide bleiben sichtbar, nur 1 spielt gleichzeitig) ---
+if (Number.isNaN(state.volume) || state.volume < 0 || state.volume > 1) {
+  state.volume = 0.4;
+}
+state.lastNonZeroVolume = state.volume > 0 ? state.volume : 0.4;
+
+// --- Einheitliche Audio-Steuerung (HTML5-Hörprobe mit Lautstärkeregler + Spotify/YouTube Embed) ---
 let spotifyIFrameAPI = null;
 let duelRenderGen = 0;
 let pendingSpotifyMounts = [];
+const previewCacheClient = new Map(); // songId -> { preview_url, cover_url }
 const duelPlayers = {
   left: null, // { type, controller, iframe, isPlaying }
+  right: null,
+};
+const previewAudios = {
+  left: null, // { audio, boxEl, btnEl, seekEl, timeEl }
   right: null,
 };
 
@@ -30,10 +43,70 @@ window.onSpotifyIframeApiReady = (IFrameAPI) => {
   flushPendingSpotifyMounts();
 };
 
+function formatSec(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const s = Math.floor(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function applyVolumeToAll(vol) {
+  state.volume = Math.max(0, Math.min(1, vol));
+  if (state.volume > 0) state.lastNonZeroVolume = state.volume;
+  localStorage.setItem(STORAGE_VOLUME_KEY, String(state.volume));
+
+  for (const side of ["left", "right"]) {
+    if (previewAudios[side]?.audio) {
+      previewAudios[side].audio.volume = state.volume;
+    }
+  }
+  const slider = document.getElementById("volume-slider");
+  const pct = document.getElementById("volume-pct");
+  const icon = document.getElementById("btn-mute-toggle");
+  const valInt = Math.round(state.volume * 100);
+  if (slider) slider.value = String(valInt);
+  if (pct) pct.textContent = `${valInt}%`;
+  if (icon) icon.textContent = valInt === 0 ? "🔇" : valInt < 45 ? "🔉" : "🔊";
+}
+
+function stopPreviewSide(side) {
+  const slot = previewAudios[side];
+  if (!slot) return;
+  try {
+    slot.audio.pause();
+  } catch {}
+  slot.boxEl?.classList.remove("is-playing");
+  if (slot.btnEl) slot.btnEl.textContent = "▶";
+}
+
+function stopEmbedSide(side) {
+  const p = duelPlayers[side];
+  if (!p) return;
+  if (p.type === "spotify" && p.controller) {
+    p.isPlaying = false;
+    try {
+      p.controller.pause();
+    } catch {}
+  } else if (p.type === "youtube" && p.iframe?.contentWindow) {
+    p.isPlaying = false;
+    try {
+      p.iframe.contentWindow.postMessage(
+        JSON.stringify({ event: "command", func: "pauseVideo", args: "" }),
+        "*"
+      );
+    } catch {}
+  }
+}
+
 function destroyDuelPlayers() {
   duelRenderGen += 1;
   pendingSpotifyMounts = [];
   for (const side of ["left", "right"]) {
+    stopPreviewSide(side);
+    if (previewAudios[side]?.audio) {
+      previewAudios[side].audio.src = "";
+    }
+    previewAudios[side] = null;
+
     const p = duelPlayers[side];
     if (p?.type === "spotify" && p.controller) {
       try {
@@ -45,25 +118,19 @@ function destroyDuelPlayers() {
   }
 }
 
-function pauseOtherSide(activeSide) {
+function pauseEverythingExcept(activeSide, activeKind) {
   const otherSide = activeSide === "left" ? "right" : "left";
-  const other = duelPlayers[otherSide];
-  if (!other) return;
-
-  if (other.type === "spotify" && other.controller) {
-    other.isPlaying = false;
-    try {
-      other.controller.pause();
-    } catch {}
-  } else if (other.type === "youtube" && other.iframe?.contentWindow) {
-    other.isPlaying = false;
-    try {
-      other.iframe.contentWindow.postMessage(
-        JSON.stringify({ event: "command", func: "pauseVideo", args: "" }),
-        "*"
-      );
-    } catch {}
+  stopPreviewSide(otherSide);
+  stopEmbedSide(otherSide);
+  if (activeKind === "preview") {
+    stopEmbedSide(activeSide);
+  } else {
+    stopPreviewSide(activeSide);
   }
+}
+
+function pauseOtherSide(activeSide) {
+  pauseEverythingExcept(activeSide, "embed");
 }
 
 function mountSpotifyController(side, mountId, song, gen) {
@@ -201,6 +268,11 @@ function getSpotifySearchUrl(song) {
   return `https://open.spotify.com/search/${q}`;
 }
 
+function extractDeezerId(url) {
+  const m = String(url || "").match(/deezer\.com\/(?:[a-z]{2}\/)?track\/(\d+)/i);
+  return m ? m[1] : "";
+}
+
 function buildEmbedIframe(song, autoplay = false) {
   if (song.spotify_id) {
     return `<iframe class="spotify-iframe" src="https://open.spotify.com/embed/track/${encodeURIComponent(
@@ -212,6 +284,12 @@ function buildEmbedIframe(song, autoplay = false) {
     return `<iframe class="youtube-iframe" src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(
       song.youtube_id
     )}?autoplay=${ap}&rel=0&enablejsapi=1" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe>`;
+  }
+  const dzId = extractDeezerId(song.url);
+  if (dzId) {
+    return `<iframe class="spotify-iframe" src="https://widget.deezer.com/widget/dark/track/${encodeURIComponent(
+      dzId
+    )}" allow="encrypted-media; clipboard-write" loading="lazy"></iframe>`;
   }
   return "";
 }
@@ -428,26 +506,8 @@ function renderSongCard(containerId, song, side, isPicked, gen) {
     : "";
 
   const mountId = `spotify-mount-${side}-${gen}`;
-  let playerSectionHtml = "";
-  if (song.spotify_id) {
-    playerSectionHtml = `
-      <div class="song-player-box song-player-spotify" id="media-${side}">
-        <div id="${mountId}"></div>
-      </div>
-    `;
-  } else if (song.youtube_id) {
-    playerSectionHtml = `
-      <div class="song-media" id="media-${side}">
-        ${buildEmbedIframe(song, false)}
-      </div>
-    `;
-  } else if (song.thumbnail) {
-    playerSectionHtml = `
-      <div class="song-media" id="media-${side}">
-        <img src="${esc(song.thumbnail)}" alt="${esc(song.title)}" loading="lazy" />
-      </div>
-    `;
-  }
+  const dzId = extractDeezerId(song.url);
+  const hasEmbed = Boolean(song.spotify_id || song.youtube_id || dzId);
 
   el.innerHTML = `
     <div class="song-card-top">
@@ -457,13 +517,37 @@ function renderSongCard(containerId, song, side, isPicked, gen) {
     <div class="song-body">
       <div>
         <h3 class="song-title">${esc(song.title)}</h3>
-        <p class="song-artist">${esc(song.artist || "Künstler siehe Spotify-Player")}</p>
+        <p class="song-artist">${esc(song.artist || "Unbekannter Künstler")}</p>
       </div>
-      ${playerSectionHtml}
+
+      <!-- Hörproben-Player mit echtem Lautstärkeregler -->
+      <div class="preview-player" id="preview-box-${side}">
+        <div class="preview-cover" id="preview-cover-${side}">🎵</div>
+        <button type="button" class="preview-play-btn" id="preview-btn-${side}" disabled title="Hörprobe abspielen">▶</button>
+        <div class="preview-track">
+          <div class="preview-status">
+            <span id="preview-label-${side}">Lade Hörprobe...</span>
+            <span id="preview-time-${side}">0:00 / 0:30</span>
+          </div>
+          <input type="range" class="preview-seek" id="preview-seek-${side}" min="0" max="100" value="0" disabled />
+        </div>
+      </div>
+
+      <!-- Optionaler voller Spotify-/YouTube-Embed (automatisch sichtbar, falls keine 30s-Hörprobe existiert) -->
+      <div class="song-player-box song-player-spotify hidden" id="embed-wrap-${side}">
+        <div id="${mountId}"></div>
+      </div>
+
       <div class="song-audio-row">
         <a class="btn btn-spotify btn-sm" href="${esc(spotifyUrl)}" target="_blank" rel="noopener noreferrer">${spotifyBtnLabel}</a>
+        ${
+          hasEmbed
+            ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-embed-${side}">🎵 Spotify-Player</button>`
+            : ""
+        }
         ${youtubeBtnHtml}
       </div>
+
       <button type="button" class="btn btn-primary choose-btn" data-song-id="${song.id}">
         ${isPicked ? "✅ Gewählt (Klicken zum Bestätigen)" : `Diesen Song wählen (${side === "left" ? "1" : "2"})`}
       </button>
@@ -472,22 +556,144 @@ function renderSongCard(containerId, song, side, isPicked, gen) {
 
   el.querySelector(".choose-btn").addEventListener("click", () => pickWinner(song.id));
 
-  if (song.spotify_id) {
-    mountSpotifyController(side, mountId, song, gen);
-  } else if (song.youtube_id) {
-    const iframe = el.querySelector("iframe.youtube-iframe");
-    if (iframe) {
-      duelPlayers[side] = { type: "youtube", controller: null, iframe, isPlaying: false };
-      iframe.addEventListener("load", () => {
-        try {
-          iframe.contentWindow?.postMessage(
-            JSON.stringify({ event: "listening", id: side }),
-            "*"
-          );
-        } catch {}
-      });
+  let embedMounted = false;
+  const openEmbed = () => {
+    const wrap = document.getElementById(`embed-wrap-${side}`);
+    if (!wrap) return;
+    wrap.classList.remove("hidden");
+    const toggleBtn = document.getElementById(`btn-toggle-embed-${side}`);
+    if (toggleBtn) toggleBtn.textContent = "▲ Spotify-Player ausblenden";
+    if (!embedMounted) {
+      embedMounted = true;
+      if (song.spotify_id) {
+        mountSpotifyController(side, mountId, song, gen);
+      } else if (song.youtube_id) {
+        wrap.className = "song-media";
+        wrap.innerHTML = buildEmbedIframe(song, false);
+        const iframe = wrap.querySelector("iframe.youtube-iframe");
+        if (iframe) {
+          duelPlayers[side] = { type: "youtube", controller: null, iframe, isPlaying: false };
+          iframe.addEventListener("load", () => {
+            try {
+              iframe.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: side }), "*");
+            } catch {}
+          });
+        }
+      } else if (dzId) {
+        wrap.innerHTML = buildEmbedIframe(song, false);
+      }
+    }
+  };
+
+  const toggleEmbedBtn = document.getElementById(`btn-toggle-embed-${side}`);
+  if (toggleEmbedBtn) {
+    toggleEmbedBtn.addEventListener("click", () => {
+      const wrap = document.getElementById(`embed-wrap-${side}`);
+      if (!wrap) return;
+      if (wrap.classList.contains("hidden")) {
+        openEmbed();
+      } else {
+        stopEmbedSide(side);
+        wrap.classList.add("hidden");
+        toggleEmbedBtn.textContent = "🎵 Spotify-Player";
+      }
+    });
+  }
+
+  // Hörprobe mit Lautstärkeregler asynchron laden
+  loadAndBindPreview(side, song, gen, openEmbed);
+}
+
+async function loadAndBindPreview(side, song, gen, fallbackOpenEmbed) {
+  const boxEl = document.getElementById(`preview-box-${side}`);
+  const coverEl = document.getElementById(`preview-cover-${side}`);
+  const btnEl = document.getElementById(`preview-btn-${side}`);
+  const labelEl = document.getElementById(`preview-label-${side}`);
+  const timeEl = document.getElementById(`preview-time-${side}`);
+  const seekEl = document.getElementById(`preview-seek-${side}`);
+  if (!boxEl || !btnEl) return;
+
+  let data = previewCacheClient.get(song.id);
+  if (!data) {
+    try {
+      data = await api(`/api/songs/${song.id}/preview`);
+      previewCacheClient.set(song.id, data);
+    } catch {
+      data = { preview_url: "", cover_url: song.thumbnail || "" };
     }
   }
+
+  if (gen !== duelRenderGen) return;
+
+  const coverUrl = data.cover_url || song.thumbnail;
+  if (coverUrl && coverEl) {
+    const img = document.createElement("img");
+    img.src = coverUrl;
+    img.alt = song.title;
+    img.className = "preview-cover";
+    coverEl.replaceWith(img);
+  }
+
+  if (!data.preview_url) {
+    boxEl.classList.add("hidden");
+    fallbackOpenEmbed();
+    return;
+  }
+
+  const audio = new Audio(data.preview_url);
+  audio.volume = state.volume;
+  audio.preload = "metadata";
+
+  previewAudios[side] = { audio, boxEl, btnEl, seekEl, timeEl };
+
+  btnEl.disabled = false;
+  seekEl.disabled = false;
+  labelEl.textContent = "Hörprobe (mit Lautstärkeregler)";
+
+  btnEl.addEventListener("click", () => {
+    if (audio.paused) {
+      pauseEverythingExcept(side, "preview");
+      audio.volume = state.volume;
+      audio.play().catch(() => {
+        toast("Hörprobe konnte nicht gestartet werden.", "error");
+      });
+    } else {
+      audio.pause();
+    }
+  });
+
+  audio.addEventListener("play", () => {
+    if (gen !== duelRenderGen) {
+      audio.pause();
+      return;
+    }
+    pauseEverythingExcept(side, "preview");
+    boxEl.classList.add("is-playing");
+    btnEl.textContent = "⏸";
+  });
+
+  audio.addEventListener("pause", () => {
+    boxEl.classList.remove("is-playing");
+    btnEl.textContent = "▶";
+  });
+
+  audio.addEventListener("ended", () => {
+    boxEl.classList.remove("is-playing");
+    btnEl.textContent = "▶";
+    seekEl.value = "0";
+  });
+
+  audio.addEventListener("timeupdate", () => {
+    const dur = audio.duration || 30;
+    const pct = Math.min(100, (audio.currentTime / dur) * 100);
+    seekEl.value = String(pct);
+    timeEl.textContent = `${formatSec(audio.currentTime)} / ${formatSec(dur)}`;
+  });
+
+  seekEl.addEventListener("input", () => {
+    const dur = audio.duration || 30;
+    audio.currentTime = (Number(seekEl.value) / 100) * dur;
+  });
 }
 
 async function pickWinner(songId) {
@@ -949,6 +1155,21 @@ function bindEvents() {
   document.getElementById("btn-switch-user").addEventListener("click", clearActiveParticipant);
   document.getElementById("btn-go-admin-empty").addEventListener("click", () => switchView("admin"));
   document.getElementById("btn-undo").addEventListener("click", undoLastPick);
+
+  // Globaler Lautstärkeregler (0–100 %, gemerkt in localStorage)
+  const volSlider = document.getElementById("volume-slider");
+  const muteBtn = document.getElementById("btn-mute-toggle");
+  if (volSlider) {
+    volSlider.addEventListener("input", () => {
+      applyVolumeToAll(Number(volSlider.value) / 100);
+    });
+  }
+  if (muteBtn) {
+    muteBtn.addEventListener("click", () => {
+      applyVolumeToAll(state.volume > 0 ? 0 : state.lastNonZeroVolume || 0.4);
+    });
+  }
+  applyVolumeToAll(state.volume);
   document.getElementById("btn-open-bracket").addEventListener("click", () => {
     state.bracketMode = "mine";
     switchView("bracket");
