@@ -1,0 +1,1208 @@
+/* Frontend-Logik für das Discord Musik-KO-Turnier (Top 64) */
+
+const STORAGE_USER_KEY = "ko_music_participant_v1";
+const STORAGE_ADMIN_KEY = "ko_music_admin_pw_v1";
+
+const state = {
+  tournament: null,
+  participant: null, // { id, username, edit_token, picks, is_completed, winner_song_id }
+  picks: {}, // { "r0-m0": songId, ... }
+  history: [], // Undo-Stack von Match-IDs
+  currentMatch: null, // { r, m, matchId, songA, songB }
+  bracketMode: "mine", // "mine" | "consensus" | "participant"
+  inspectParticipant: null,
+  results: null,
+  adminPassword: sessionStorage.getItem(STORAGE_ADMIN_KEY) || "",
+  activeView: "arena",
+};
+
+// --- Spotify & YouTube Player Steuerung (beide bleiben sichtbar, nur 1 spielt gleichzeitig) ---
+let spotifyIFrameAPI = null;
+let duelRenderGen = 0;
+let pendingSpotifyMounts = [];
+const duelPlayers = {
+  left: null, // { type, controller, iframe, isPlaying }
+  right: null,
+};
+
+window.onSpotifyIframeApiReady = (IFrameAPI) => {
+  spotifyIFrameAPI = IFrameAPI;
+  flushPendingSpotifyMounts();
+};
+
+function destroyDuelPlayers() {
+  duelRenderGen += 1;
+  pendingSpotifyMounts = [];
+  for (const side of ["left", "right"]) {
+    const p = duelPlayers[side];
+    if (p?.type === "spotify" && p.controller) {
+      try {
+        p.controller.pause();
+        if (typeof p.controller.destroy === "function") p.controller.destroy();
+      } catch {}
+    }
+    duelPlayers[side] = null;
+  }
+}
+
+function pauseOtherSide(activeSide) {
+  const otherSide = activeSide === "left" ? "right" : "left";
+  const other = duelPlayers[otherSide];
+  if (!other) return;
+
+  if (other.type === "spotify" && other.controller) {
+    other.isPlaying = false;
+    try {
+      other.controller.pause();
+    } catch {}
+  } else if (other.type === "youtube" && other.iframe?.contentWindow) {
+    other.isPlaying = false;
+    try {
+      other.iframe.contentWindow.postMessage(
+        JSON.stringify({ event: "command", func: "pauseVideo", args: "" }),
+        "*"
+      );
+    } catch {}
+  }
+}
+
+function mountSpotifyController(side, mountId, song, gen) {
+  const mountEl = document.getElementById(mountId);
+  if (!mountEl || gen !== duelRenderGen) return;
+
+  if (!spotifyIFrameAPI) {
+    pendingSpotifyMounts.push({ side, mountId, song, gen });
+    // Fallback nach 4s, falls Spotify-API-Skript blockiert wurde
+    setTimeout(() => {
+      if (gen !== duelRenderGen || duelPlayers[side]) return;
+      const el = document.getElementById(mountId);
+      if (el && !spotifyIFrameAPI) {
+        el.innerHTML = buildEmbedIframe(song, false);
+      }
+    }, 4000);
+    return;
+  }
+
+  spotifyIFrameAPI.createController(
+    mountEl,
+    {
+      width: "100%",
+      height: 152,
+      uri: `spotify:track:${song.spotify_id}`,
+      theme: "dark",
+    },
+    (EmbedController) => {
+      if (gen !== duelRenderGen) {
+        try {
+          if (typeof EmbedController.destroy === "function") EmbedController.destroy();
+        } catch {}
+        return;
+      }
+
+      const slot = {
+        type: "spotify",
+        controller: EmbedController,
+        iframe: null,
+        isPlaying: false,
+      };
+      duelPlayers[side] = slot;
+
+      EmbedController.addListener("playback_update", (e) => {
+        if (gen !== duelRenderGen) return;
+        const playing = Boolean(e?.data && e.data.isPaused === false);
+        if (playing && !slot.isPlaying) {
+          slot.isPlaying = true;
+          pauseOtherSide(side);
+        } else if (!playing) {
+          slot.isPlaying = false;
+        }
+      });
+    }
+  );
+}
+
+function flushPendingSpotifyMounts() {
+  const queue = pendingSpotifyMounts.slice();
+  pendingSpotifyMounts = [];
+  for (const item of queue) {
+    if (item.gen === duelRenderGen) {
+      mountSpotifyController(item.side, item.mountId, item.song, item.gen);
+    }
+  }
+}
+
+// YouTube-Events abfangen, damit auch YouTube <-> Spotify / YouTube <-> YouTube sich gegenseitig pausieren
+window.addEventListener("message", (event) => {
+  if (typeof event.data !== "string") return;
+  let data;
+  try {
+    data = JSON.parse(event.data);
+  } catch {
+    return;
+  }
+  if (data?.event === "onStateChange" && data.info === 1) {
+    for (const side of ["left", "right"]) {
+      const p = duelPlayers[side];
+      if (p?.type === "youtube" && p.iframe?.contentWindow === event.source) {
+        p.isPlaying = true;
+        pauseOtherSide(side);
+      }
+    }
+  }
+});
+
+// --- Helpers ---
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function toast(msg, type = "info") {
+  const wrap = document.getElementById("toast-container");
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  wrap.appendChild(el);
+  setTimeout(() => el.remove(), 3400);
+}
+
+async function api(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const res = await fetch(path, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+function getSongById(id) {
+  if (!state.tournament || id == null) return null;
+  return state.tournament.slots.find((s) => s.id === Number(id)) || null;
+}
+
+function songDisplayLabel(song) {
+  if (!song) return "Unbekannt";
+  return song.artist ? `${song.artist} – ${song.title}` : song.title;
+}
+
+function getExternalListenUrl(song) {
+  if (song.spotify_id) return `https://open.spotify.com/track/${song.spotify_id}`;
+  if (song.url) return song.url;
+  return getSpotifySearchUrl(song);
+}
+
+function getSpotifySearchUrl(song) {
+  if (song.spotify_id) return `https://open.spotify.com/track/${song.spotify_id}`;
+  const q = encodeURIComponent(`${song.artist || ""} ${song.title || ""}`.trim());
+  return `https://open.spotify.com/search/${q}`;
+}
+
+function buildEmbedIframe(song, autoplay = false) {
+  if (song.spotify_id) {
+    return `<iframe class="spotify-iframe" src="https://open.spotify.com/embed/track/${encodeURIComponent(
+      song.spotify_id
+    )}?utm_source=generator&theme=0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>`;
+  }
+  if (song.youtube_id) {
+    const ap = autoplay ? "1" : "0";
+    return `<iframe class="youtube-iframe" src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(
+      song.youtube_id
+    )}?autoplay=${ap}&rel=0&enablejsapi=1" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe>`;
+  }
+  return "";
+}
+
+// --- Bracket Math (mirrors scoring.py) ---
+function getMatchCompetitors(picks, r, m) {
+  const slots = state.tournament?.slots || [];
+  if (r === 0) {
+    return [slots[2 * m] || null, slots[2 * m + 1] || null];
+  }
+  const prevA = picks[`r${r - 1}-m${2 * m}`];
+  const prevB = picks[`r${r - 1}-m${2 * m + 1}`];
+  return [getSongById(prevA), getSongById(prevB)];
+}
+
+function cleanPicksLocally(rawPicks) {
+  const t = state.tournament;
+  if (!t || t.bracket_size < 2) return {};
+  const clean = {};
+  for (const round of t.rounds) {
+    for (let m = 0; m < round.match_count; m++) {
+      const key = `r${round.round_idx}-m${m}`;
+      const [a, b] = getMatchCompetitors(clean, round.round_idx, m);
+      if (!a || !b) continue;
+      const chosen = Number(rawPicks[key]);
+      if (chosen === a.id || chosen === b.id) {
+        clean[key] = chosen;
+      }
+    }
+  }
+  return clean;
+}
+
+function findNextUnpickedMatch() {
+  const t = state.tournament;
+  if (!t || t.bracket_size < 2) return null;
+  for (const round of t.rounds) {
+    for (let m = 0; m < round.match_count; m++) {
+      const key = `r${round.round_idx}-m${m}`;
+      if (!state.picks[key]) {
+        const [a, b] = getMatchCompetitors(state.picks, round.round_idx, m);
+        if (a && b) {
+          return { r: round.round_idx, m, matchId: key, songA: a, songB: b };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function getWinnerSongFromPicks(picks) {
+  const t = state.tournament;
+  if (!t || !t.rounds.length) return null;
+  const lastRound = t.rounds[t.rounds.length - 1].round_idx;
+  return getSongById(picks[`r${lastRound}-m0`]);
+}
+
+// --- Navigation ---
+function switchView(viewName) {
+  if (state.activeView === "arena" && viewName !== "arena") {
+    destroyDuelPlayers();
+  }
+  state.activeView = viewName;
+  document.querySelectorAll(".view").forEach((el) => el.classList.remove("active"));
+  document.getElementById(`view-${viewName}`)?.classList.add("active");
+  document.querySelectorAll(".nav-tab").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === viewName);
+  });
+
+  if (viewName === "arena") renderArena();
+  if (viewName === "bracket") renderBracket();
+  if (viewName === "results") loadAndRenderResults();
+  if (viewName === "admin") initAdminView();
+}
+
+// --- Initial Load ---
+async function loadTournament() {
+  state.tournament = await api("/api/tournament");
+  document.getElementById("nav-title").textContent = state.tournament.title;
+  document.getElementById("nav-subtitle").textContent =
+    state.tournament.bracket_size >= 2
+      ? `Top ${state.tournament.bracket_size} KO-System · ${state.tournament.completed_participants} fertige Teilnehmer`
+      : "Noch keine Songs geladen";
+  document.title = state.tournament.title;
+
+  // Gespeicherten Teilnehmer aus localStorage wiederherstellen
+  if (!state.participant) {
+    const savedRaw = localStorage.getItem(STORAGE_USER_KEY);
+    if (savedRaw) {
+      try {
+        const saved = JSON.parse(savedRaw);
+        if (saved?.username && saved?.edit_token) {
+          const res = await api("/api/participants", {
+            method: "POST",
+            body: JSON.stringify({ username: saved.username, edit_token: saved.edit_token }),
+          });
+          if (res.participant && res.participant.edit_token) {
+            setActiveParticipant(res.participant);
+          } else {
+            localStorage.removeItem(STORAGE_USER_KEY);
+          }
+        }
+      } catch {
+        localStorage.removeItem(STORAGE_USER_KEY);
+      }
+    }
+  }
+}
+
+function setActiveParticipant(participant) {
+  state.participant = participant;
+  state.picks = cleanPicksLocally(participant.picks || {});
+  if (participant.edit_token) {
+    localStorage.setItem(
+      STORAGE_USER_KEY,
+      JSON.stringify({
+        id: participant.id,
+        username: participant.username,
+        edit_token: participant.edit_token,
+      })
+    );
+  }
+  const pill = document.getElementById("user-pill");
+  document.getElementById("user-pill-name").textContent = participant.username;
+  pill.classList.remove("hidden");
+}
+
+function clearActiveParticipant() {
+  state.participant = null;
+  state.picks = {};
+  state.history = [];
+  state.currentMatch = null;
+  localStorage.removeItem(STORAGE_USER_KEY);
+  document.getElementById("user-pill").classList.add("hidden");
+  renderArena();
+}
+
+// --- Arena Rendering ---
+function renderArena() {
+  const t = state.tournament;
+  const emptyCard = document.getElementById("empty-songs-card");
+  const joinCard = document.getElementById("join-card");
+  const duelStage = document.getElementById("duel-stage");
+  const winnerCard = document.getElementById("personal-winner-card");
+
+  emptyCard.classList.add("hidden");
+  joinCard.classList.add("hidden");
+  duelStage.classList.add("hidden");
+  winnerCard.classList.add("hidden");
+
+  if (!t || t.bracket_size < 2) {
+    emptyCard.classList.remove("hidden");
+    return;
+  }
+
+  if (!state.participant) {
+    document.getElementById("join-title").textContent = t.title;
+    document.getElementById("join-badge-size").textContent = `Top ${t.bracket_size} Songs`;
+    document.getElementById(
+      "join-badge-participants"
+    ).textContent = `${t.completed_participants} fertige Teilnehmer`;
+    document.getElementById("join-badge-status").textContent =
+      t.status === "open" ? "🟢 Abstimmung offen" : "🔴 Turnier beendet";
+    document.getElementById("join-scan-info").textContent = t.last_scan_info || "";
+    joinCard.classList.remove("hidden");
+    return;
+  }
+
+  // Prüfen, ob ein aktives Duell offen ist (oder Nutzer gezielt eins bearbeitet)
+  if (!state.currentMatch) {
+    state.currentMatch = findNextUnpickedMatch();
+  }
+
+  const totalMatches = t.total_matches;
+  const pickedCount = Object.keys(state.picks).length;
+
+  if (!state.currentMatch && pickedCount >= totalMatches) {
+    renderPersonalWinner();
+    winnerCard.classList.remove("hidden");
+    return;
+  }
+
+  if (!state.currentMatch) {
+    state.currentMatch = findNextUnpickedMatch();
+  }
+
+  duelStage.classList.remove("hidden");
+  const m = state.currentMatch;
+  const roundMeta = t.rounds[m.r];
+  const pct = Math.round((pickedCount / totalMatches) * 100);
+
+  document.getElementById("round-label").textContent = roundMeta.name;
+  document.getElementById("match-counter").textContent = `Duell ${m.m + 1} / ${roundMeta.match_count}`;
+  document.getElementById("progress-fill").style.width = `${pct}%`;
+  document.getElementById("progress-text").textContent = `${pickedCount} / ${totalMatches} (${pct}%)`;
+  document.getElementById("btn-undo").disabled = state.history.length === 0;
+
+  destroyDuelPlayers();
+  const gen = duelRenderGen;
+  renderSongCard("card-left", m.songA, "left", state.picks[m.matchId] === m.songA.id, gen);
+  renderSongCard("card-right", m.songB, "right", state.picks[m.matchId] === m.songB.id, gen);
+}
+
+function renderSongCard(containerId, song, side, isPicked, gen) {
+  const el = document.getElementById(containerId);
+  el.className = `song-card ${isPicked ? "picked" : ""}`;
+
+  const spotifyUrl = getSpotifySearchUrl(song);
+  const spotifyBtnLabel = song.spotify_id ? "🎧 In Spotify öffnen" : "🎧 Auf Spotify suchen";
+  const youtubeBtnHtml = song.youtube_id
+    ? `<a class="btn btn-secondary btn-sm" href="https://www.youtube.com/watch?v=${encodeURIComponent(
+        song.youtube_id
+      )}" target="_blank" rel="noopener noreferrer">↗ YouTube</a>`
+    : "";
+
+  const mountId = `spotify-mount-${side}-${gen}`;
+  let playerSectionHtml = "";
+  if (song.spotify_id) {
+    playerSectionHtml = `
+      <div class="song-player-box song-player-spotify" id="media-${side}">
+        <div id="${mountId}"></div>
+      </div>
+    `;
+  } else if (song.youtube_id) {
+    playerSectionHtml = `
+      <div class="song-media" id="media-${side}">
+        ${buildEmbedIframe(song, false)}
+      </div>
+    `;
+  } else if (song.thumbnail) {
+    playerSectionHtml = `
+      <div class="song-media" id="media-${side}">
+        <img src="${esc(song.thumbnail)}" alt="${esc(song.title)}" loading="lazy" />
+      </div>
+    `;
+  }
+
+  el.innerHTML = `
+    <div class="song-card-top">
+      <span class="seed-tag">Seed #${song.seed}</span>
+      <span class="plays-tag">🔥 ${song.play_count}x gespielt</span>
+    </div>
+    <div class="song-body">
+      <div>
+        <h3 class="song-title">${esc(song.title)}</h3>
+        <p class="song-artist">${esc(song.artist || "Künstler siehe Spotify-Player")}</p>
+      </div>
+      ${playerSectionHtml}
+      <div class="song-audio-row">
+        <a class="btn btn-spotify btn-sm" href="${esc(spotifyUrl)}" target="_blank" rel="noopener noreferrer">${spotifyBtnLabel}</a>
+        ${youtubeBtnHtml}
+      </div>
+      <button type="button" class="btn btn-primary choose-btn" data-song-id="${song.id}">
+        ${isPicked ? "✅ Gewählt (Klicken zum Bestätigen)" : `Diesen Song wählen (${side === "left" ? "1" : "2"})`}
+      </button>
+    </div>
+  `;
+
+  el.querySelector(".choose-btn").addEventListener("click", () => pickWinner(song.id));
+
+  if (song.spotify_id) {
+    mountSpotifyController(side, mountId, song, gen);
+  } else if (song.youtube_id) {
+    const iframe = el.querySelector("iframe.youtube-iframe");
+    if (iframe) {
+      duelPlayers[side] = { type: "youtube", controller: null, iframe, isPlaying: false };
+      iframe.addEventListener("load", () => {
+        try {
+          iframe.contentWindow?.postMessage(
+            JSON.stringify({ event: "listening", id: side }),
+            "*"
+          );
+        } catch {}
+      });
+    }
+  }
+}
+
+async function pickWinner(songId) {
+  if (!state.currentMatch || !state.participant) return;
+  if (state.tournament.status !== "open") {
+    toast("Das Turnier ist bereits beendet.", "error");
+    return;
+  }
+
+  const matchId = state.currentMatch.matchId;
+  state.history.push(matchId);
+  state.picks[matchId] = songId;
+  state.picks = cleanPicksLocally(state.picks);
+
+  // Nächstes offenes Match suchen
+  state.currentMatch = findNextUnpickedMatch();
+  renderArena();
+
+  // Im Hintergrund auf Server speichern
+  const ind = document.getElementById("save-indicator");
+  if (ind) ind.textContent = "⏳ Speichere...";
+  try {
+    const res = await api(`/api/participants/${state.participant.id}/picks`, {
+      method: "PUT",
+      body: JSON.stringify({
+        edit_token: state.participant.edit_token,
+        picks: state.picks,
+      }),
+    });
+    state.participant = res.participant;
+    state.picks = res.participant.picks || {};
+    if (ind) ind.textContent = "✅ Gespeichert";
+    if (res.is_completed) {
+      toast("🏆 Turnierbaum komplett! Dein Sieger wurde gespeichert!", "success");
+      await loadTournament();
+      renderArena();
+    }
+  } catch (err) {
+    toast(`Fehler beim Speichern: ${err.message}`, "error");
+    if (ind) ind.textContent = "⚠️ Speicherfehler";
+  }
+}
+
+function undoLastPick() {
+  if (!state.history.length) return;
+  const lastMatchId = state.history.pop();
+  const [rStr, mStr] = lastMatchId.replace("r", "").split("-m");
+  const r = Number(rStr);
+  const m = Number(mStr);
+  delete state.picks[lastMatchId];
+  state.picks = cleanPicksLocally(state.picks);
+  const [songA, songB] = getMatchCompetitors(state.picks, r, m);
+  if (songA && songB) {
+    state.currentMatch = { r, m, matchId: lastMatchId, songA, songB };
+  }
+  renderArena();
+}
+
+function renderPersonalWinner() {
+  const winner = getWinnerSongFromPicks(state.picks);
+  if (!winner) return;
+  document.getElementById("pw-title").textContent = winner.title;
+  document.getElementById("pw-artist").textContent = winner.artist || "Unbekannter Künstler";
+  document.getElementById("pw-meta").innerHTML = `
+    <span class="badge badge-blurple">Seed #${winner.seed}</span>
+    <span class="badge badge-pink">🔥 ${winner.play_count}x im Discord gespielt</span>
+  `;
+  const playerWrap = document.getElementById("pw-player");
+  playerWrap.innerHTML = buildEmbedIframe(winner, false);
+}
+
+// --- Bracket View ---
+function renderBracket() {
+  const t = state.tournament;
+  const container = document.getElementById("bracket-tree");
+  const heading = document.getElementById("bracket-heading");
+  const sub = document.getElementById("bracket-subheading");
+  const backMineBtn = document.getElementById("btn-bracket-back-mine");
+  const continueBtn = document.getElementById("btn-bracket-continue");
+
+  if (!t || t.bracket_size < 2) {
+    container.innerHTML = `<p class="muted">Noch keine Songs geladen.</p>`;
+    return;
+  }
+
+  let picksSource = state.picks;
+  let consensusLookup = null;
+  let editable = Boolean(state.participant && t.status === "open");
+
+  if (state.bracketMode === "consensus" && state.results?.consensus_bracket) {
+    heading.textContent = "🌳 Community-Konsens-Turnierbaum";
+    sub.textContent = `Basierend auf allen ${state.results.completed_participants} abgeschlossenen Turnierbäumen.`;
+    picksSource = state.results.consensus_picks || {};
+    consensusLookup = {};
+    for (const rnd of state.results.consensus_bracket) {
+      for (const match of rnd.matches) {
+        consensusLookup[match.match_id] = match;
+      }
+    }
+    editable = false;
+    backMineBtn.classList.remove("hidden");
+    continueBtn.classList.add("hidden");
+  } else if (state.bracketMode === "participant" && state.inspectParticipant) {
+    heading.textContent = `🌳 Turnierbaum von ${state.inspectParticipant.username}`;
+    sub.textContent = "Schreibgeschützte Ansicht dieses Teilnehmers.";
+    picksSource = state.inspectParticipant.picks || {};
+    editable = false;
+    backMineBtn.classList.remove("hidden");
+    continueBtn.classList.add("hidden");
+  } else {
+    heading.textContent = state.participant
+      ? `🌳 Dein Turnierbaum (${state.participant.username})`
+      : "🌳 Turnierbaum (Vorschau)";
+    sub.textContent = editable
+      ? "Klicke auf ein beliebiges Duell, um direkt dort abzustimmen oder deine Wahl zu ändern."
+      : "Starte zuerst in der Duell-Arena, um deinen eigenen Turnierbaum auszufüllen.";
+    backMineBtn.classList.add("hidden");
+    continueBtn.classList.remove("hidden");
+  }
+
+  let html = "";
+  for (const round of t.rounds) {
+    html += `<div class="bracket-round">`;
+    html += `<div class="bracket-round-title">${esc(round.name)}</div>`;
+    html += `<div class="bracket-matches">`;
+    for (let m = 0; m < round.match_count; m++) {
+      const key = `r${round.round_idx}-m${m}`;
+      const [a, b] = getMatchCompetitors(picksSource, round.round_idx, m);
+      const winnerId = picksSource[key];
+      const cMatch = consensusLookup ? consensusLookup[key] : null;
+      const isActive =
+        editable && state.currentMatch && state.currentMatch.matchId === key;
+
+      const renderSlot = (song, votes) => {
+        if (!song) {
+          return `<div class="b-slot empty"><span class="b-slot-name">Offen...</span></div>`;
+        }
+        const cls =
+          winnerId != null ? (winnerId === song.id ? "winner" : "loser") : "";
+        const meta =
+          votes != null ? `${votes} St.` : `#${song.seed}`;
+        return `
+          <div class="b-slot ${cls}" title="${esc(songDisplayLabel(song))}">
+            <span class="b-slot-name">${esc(song.title)}</span>
+            <span class="b-slot-meta">${esc(meta)}</span>
+          </div>
+        `;
+      };
+
+      html += `
+        <div class="b-match ${isActive ? "active-target" : ""}" data-r="${round.round_idx}" data-m="${m}">
+          ${renderSlot(a, cMatch ? cMatch.votes_a : null)}
+          ${renderSlot(b, cMatch ? cMatch.votes_b : null)}
+        </div>
+      `;
+    }
+    html += `</div></div>`;
+  }
+
+  container.innerHTML = html;
+
+  if (editable) {
+    container.querySelectorAll(".b-match").forEach((el) => {
+      el.addEventListener("click", () => {
+        const r = Number(el.dataset.r);
+        const m = Number(el.dataset.m);
+        const [a, b] = getMatchCompetitors(state.picks, r, m);
+        if (!a || !b) {
+          toast("Wähle zuerst die vorherigen Runden für dieses Duell.", "info");
+          return;
+        }
+        state.currentMatch = { r, m, matchId: `r${r}-m${m}`, songA: a, songB: b };
+        switchView("arena");
+      });
+    });
+  }
+}
+
+// --- Results View ---
+async function loadAndRenderResults() {
+  const lockedBox = document.getElementById("results-locked");
+  const emptyBox = document.getElementById("results-empty");
+  const contentBox = document.getElementById("results-content");
+
+  lockedBox.classList.add("hidden");
+  emptyBox.classList.add("hidden");
+  contentBox.classList.add("hidden");
+
+  try {
+    const query = state.participant ? `?participant_id=${encodeURIComponent(state.participant.id)}` : "";
+    const headers = state.adminPassword ? { "X-Admin-Password": state.adminPassword } : {};
+    const res = await api(`/api/results${query}`, { headers });
+    state.results = res;
+
+    if (res.locked) {
+      document.getElementById("results-lock-reason").textContent = res.lock_reason;
+      document.getElementById(
+        "results-lock-stats"
+      ).textContent = `Aktuell haben ${res.completed_participants} von ${res.total_participants} Teilnehmern abgeschlossen.`;
+      lockedBox.classList.remove("hidden");
+      return;
+    }
+
+    if (!res.overall_winner || res.completed_participants === 0) {
+      emptyBox.classList.remove("hidden");
+      return;
+    }
+
+    contentBox.classList.remove("hidden");
+    renderResultsContent(res);
+  } catch (err) {
+    toast(`Fehler beim Laden der Ergebnisse: ${err.message}`, "error");
+  }
+}
+
+function renderResultsContent(res) {
+  const w = res.overall_winner;
+  const ws = w.song;
+
+  document.getElementById("ow-title").textContent = ws.title;
+  document.getElementById("ow-artist").textContent = ws.artist || "Unbekannter Künstler";
+  document.getElementById("ow-stats").innerHTML = `
+    <span class="badge badge-gold">🏆 ${w.points} Punkte (${w.score_pct}%)</span>
+    <span class="badge badge-pink">👑 ${w.champion_votes}x auf Platz 1 gewählt</span>
+    <span class="badge badge-blurple">🎯 ${w.win_rate}% Duell-Siegquote (${w.match_wins}W / ${w.match_losses}L)</span>
+    <span class="badge">👥 ${res.completed_participants} Teilnehmer ausgewertet</span>
+  `;
+  document.getElementById("ow-player").innerHTML = buildEmbedIframe(ws, false);
+
+  // Top 3 Podium
+  const medals = ["🥇", "🥈", "🥉"];
+  const podiumEl = document.getElementById("podium-grid");
+  podiumEl.innerHTML = res.leaderboard
+    .slice(0, 3)
+    .map(
+      (entry, i) => `
+      <div class="podium-card">
+        <div class="podium-rank">${medals[i]}</div>
+        <div class="podium-title">${esc(entry.song.title)}</div>
+        <div class="podium-artist">${esc(entry.song.artist || "—")}</div>
+        <div class="status-row" style="margin-bottom:0">
+          <span class="badge badge-gold">${entry.points} Pkt.</span>
+          <span class="badge">👑 ${entry.champion_votes}x</span>
+          <span class="badge">${entry.win_rate}%</span>
+        </div>
+      </div>
+    `
+    )
+    .join("");
+
+  renderLeaderboardTable(res.leaderboard, "");
+
+  // Teilnehmer & ihre Sieger
+  document.getElementById("voters-count").textContent = String(res.participant_winners.length);
+  const votersGrid = document.getElementById("voters-grid");
+  votersGrid.innerHTML = res.participant_winners
+    .map((pv) => {
+      const s = pv.winner_song;
+      return `
+        <div class="voter-card">
+          <strong>👤 ${esc(pv.username)}</strong>
+          <div class="tiny muted">Persönlicher Sieger:</div>
+          <div>🏆 <strong>${esc(s ? songDisplayLabel(s) : "—")}</strong></div>
+          <button class="btn btn-secondary btn-sm btn-inspect-voter" data-pid="${esc(
+            pv.participant_id
+          )}">🌳 Turnierbaum ansehen</button>
+        </div>
+      `;
+    })
+    .join("");
+
+  votersGrid.querySelectorAll(".btn-inspect-voter").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const pData = await api(`/api/participants/${btn.dataset.pid}`);
+        state.inspectParticipant = pData;
+        state.bracketMode = "participant";
+        switchView("bracket");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  });
+}
+
+function renderLeaderboardTable(leaderboard, filter) {
+  const q = (filter || "").trim().toLowerCase();
+  const rows = leaderboard.filter((e) => {
+    if (!q) return true;
+    return `${e.song.artist} ${e.song.title}`.toLowerCase().includes(q);
+  });
+
+  const tbody = document.getElementById("leaderboard-tbody");
+  const medals = { 1: "🥇", 2: "🥈", 3: "🥉" };
+  tbody.innerHTML = rows
+    .map((e) => {
+      const s = e.song;
+      const extUrl = getExternalListenUrl(s);
+      return `
+        <tr>
+          <td><strong>${medals[e.rank] || `#${e.rank}`}</strong></td>
+          <td>
+            <strong>${esc(s.title)}</strong>
+            <div class="tiny muted">${esc(s.artist || "—")} · Seed #${s.seed}</div>
+          </td>
+          <td><strong>${e.points}</strong> <span class="tiny muted">(${e.score_pct}%)</span></td>
+          <td>${e.champion_votes > 0 ? `👑 ${e.champion_votes}` : "—"}</td>
+          <td>${e.win_rate}%</td>
+          <td>${e.match_wins} / ${e.match_losses}</td>
+          <td>🔥 ${s.play_count}x</td>
+          <td><a class="btn btn-secondary btn-sm" href="${esc(extUrl)}" target="_blank" rel="noopener">▶</a></td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+// --- Admin View ---
+async function initAdminView() {
+  const loginCard = document.getElementById("admin-login-card");
+  const panel = document.getElementById("admin-panel");
+
+  if (state.tournament && !state.tournament.admin_password_required) {
+    loginCard.classList.add("hidden");
+    panel.classList.remove("hidden");
+    await loadAdminOverview();
+    return;
+  }
+
+  if (state.adminPassword) {
+    try {
+      await api("/api/admin/auth", {
+        method: "POST",
+        headers: { "X-Admin-Password": state.adminPassword },
+      });
+      loginCard.classList.add("hidden");
+      panel.classList.remove("hidden");
+      await loadAdminOverview();
+      return;
+    } catch {
+      state.adminPassword = "";
+      sessionStorage.removeItem(STORAGE_ADMIN_KEY);
+    }
+  }
+
+  loginCard.classList.remove("hidden");
+  panel.classList.add("hidden");
+}
+
+async function loadAdminOverview() {
+  const headers = { "X-Admin-Password": state.adminPassword };
+  const data = await api("/api/admin/overview", { headers });
+
+  document.getElementById("cfg-title").value = data.settings.tournament_title || "";
+  document.getElementById("cfg-status").value = data.settings.status || "open";
+  document.getElementById("cfg-reveal").value = data.settings.reveal_results || "1";
+
+  const botConfigured = state.tournament?.discord_bot_configured;
+  const dbLabel = data.db_backend ? ` · Datenbank: <strong>${esc(data.db_backend)}</strong>` : "";
+  document.getElementById("discord-status-box").innerHTML = botConfigured
+    ? `✅ <strong>Discord-Bot konfiguriert</strong>${dbLabel}<br><span class="tiny muted">${esc(
+        data.settings.last_scan_info || "Noch kein Scan durchgeführt."
+      )}</span>`
+    : `🌐 <strong>Web-App Modus</strong>${dbLabel}<br><span class="tiny muted">${esc(
+        data.settings.last_scan_info || "Lade deine gescannten Songs per JSON-Upload hoch oder teste mit Demo-Songs."
+      )}</span>`;
+
+  // Teilnehmer-Tabelle
+  document.getElementById("admin-part-count").textContent = String(data.participants.length);
+  const pBody = document.getElementById("admin-participants-tbody");
+  const totalMatches = state.tournament?.total_matches || 63;
+  pBody.innerHTML =
+    data.participants
+      .map((p) => {
+        const count = Object.keys(p.picks || {}).length;
+        return `
+          <tr>
+            <td><strong>${esc(p.username)}</strong></td>
+            <td>${p.is_completed ? "✅ Abgeschlossen" : "⏳ Aktiv"}</td>
+            <td>${count} / ${totalMatches}</td>
+            <td><button class="btn btn-danger btn-sm btn-del-part" data-id="${esc(p.id)}">Löschen</button></td>
+          </tr>
+        `;
+      })
+      .join("") || `<tr><td colspan="4" class="muted">Noch keine Teilnehmer.</td></tr>`;
+
+  pBody.querySelectorAll(".btn-del-part").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Diesen Teilnehmer wirklich löschen?")) return;
+      try {
+        await api(`/api/admin/participants/${btn.dataset.id}`, {
+          method: "DELETE",
+          headers,
+        });
+        toast("Teilnehmer gelöscht.", "success");
+        await loadTournament();
+        await loadAdminOverview();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  });
+
+  // Song-Tabelle
+  document.getElementById("admin-songs-count").textContent = String(data.songs.length);
+  const sBody = document.getElementById("admin-songs-tbody");
+  sBody.innerHTML =
+    data.songs
+      .map(
+        (s) => `
+        <tr data-song-id="${s.id}">
+          <td><strong>#${s.seed}</strong></td>
+          <td><input class="input input-sm edit-artist" value="${esc(s.artist)}" /></td>
+          <td><input class="input input-sm edit-title" value="${esc(s.title)}" /></td>
+          <td><input class="input input-sm edit-plays" type="number" min="1" style="width:78px" value="${s.play_count}" /></td>
+          <td><input class="input input-sm edit-url" value="${esc(s.url)}" placeholder="https://youtu.be/..." /></td>
+          <td><button class="btn btn-secondary btn-sm btn-save-song">💾</button></td>
+        </tr>
+      `
+      )
+      .join("") || `<tr><td colspan="6" class="muted">Noch keine Songs geladen.</td></tr>`;
+
+  sBody.querySelectorAll(".btn-save-song").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tr = btn.closest("tr");
+      const songId = tr.dataset.songId;
+      try {
+        await api(`/api/admin/songs/${songId}`, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            artist: tr.querySelector(".edit-artist").value,
+            title: tr.querySelector(".edit-title").value,
+            play_count: Number(tr.querySelector(".edit-plays").value) || 1,
+            url: tr.querySelector(".edit-url").value,
+          }),
+        });
+        toast("Song aktualisiert!", "success");
+        await loadTournament();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  });
+}
+
+// --- Event Listeners ---
+function bindEvents() {
+  document.getElementById("brand-home").addEventListener("click", () => switchView("arena"));
+  document.querySelectorAll(".nav-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (btn.dataset.view === "bracket") {
+        state.bracketMode = "mine";
+      }
+      switchView(btn.dataset.view);
+    });
+  });
+
+  document.getElementById("btn-switch-user").addEventListener("click", clearActiveParticipant);
+  document.getElementById("btn-go-admin-empty").addEventListener("click", () => switchView("admin"));
+  document.getElementById("btn-undo").addEventListener("click", undoLastPick);
+  document.getElementById("btn-open-bracket").addEventListener("click", () => {
+    state.bracketMode = "mine";
+    switchView("bracket");
+  });
+
+  document.getElementById("btn-goto-results").addEventListener("click", () => switchView("results"));
+  document.getElementById("btn-review-my-bracket").addEventListener("click", () => {
+    state.bracketMode = "mine";
+    switchView("bracket");
+  });
+  document.getElementById("btn-bracket-back-mine").addEventListener("click", () => {
+    state.bracketMode = "mine";
+    renderBracket();
+  });
+  document.getElementById("btn-bracket-continue").addEventListener("click", () => switchView("arena"));
+  document.getElementById("btn-back-to-arena").addEventListener("click", () => switchView("arena"));
+
+  document.getElementById("btn-view-consensus-bracket").addEventListener("click", () => {
+    state.bracketMode = "consensus";
+    switchView("bracket");
+  });
+
+  document.getElementById("btn-copy-discord").addEventListener("click", async () => {
+    if (!state.results?.discord_markdown) return;
+    try {
+      await navigator.clipboard.writeText(state.results.discord_markdown);
+      toast("Ergebnis-Markdown für Discord kopiert! 📋", "success");
+    } catch {
+      toast("Konnte nicht kopieren — bitte Browser-Berechtigung prüfen.", "error");
+    }
+  });
+
+  // Join Form
+  document.getElementById("join-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = document.getElementById("username-input").value.trim();
+    if (!name) return;
+    try {
+      const res = await api("/api/participants", {
+        method: "POST",
+        body: JSON.stringify({ username: name }),
+      });
+      if (res.status === "exists_readonly") {
+        toast(res.message, "error");
+        return;
+      }
+      setActiveParticipant(res.participant);
+      state.currentMatch = findNextUnpickedMatch();
+      toast(`Willkommen, ${res.participant.username}! Viel Spaß beim KO-Turnier!`, "success");
+      renderArena();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Results Subtabs & Search
+  document.querySelectorAll(".subtab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".subtab").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const target = btn.dataset.resTab;
+      document.getElementById("res-tab-leaderboard").classList.toggle("hidden", target !== "leaderboard");
+      document.getElementById("res-tab-voters").classList.toggle("hidden", target !== "voters");
+    });
+  });
+
+  document.getElementById("leaderboard-search").addEventListener("input", (e) => {
+    if (state.results?.leaderboard) {
+      renderLeaderboardTable(state.results.leaderboard, e.target.value);
+    }
+  });
+
+  // Admin Login
+  document.getElementById("admin-login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pw = document.getElementById("admin-pw-input").value;
+    try {
+      await api("/api/admin/auth", {
+        method: "POST",
+        headers: { "X-Admin-Password": pw },
+      });
+      state.adminPassword = pw;
+      sessionStorage.setItem(STORAGE_ADMIN_KEY, pw);
+      toast("Admin eingeloggt!", "success");
+      await initAdminView();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Admin Settings
+  document.getElementById("admin-settings-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/admin/settings", {
+        method: "PUT",
+        headers: { "X-Admin-Password": state.adminPassword },
+        body: JSON.stringify({
+          tournament_title: document.getElementById("cfg-title").value,
+          status: document.getElementById("cfg-status").value,
+          reveal_results: document.getElementById("cfg-reveal").value,
+        }),
+      });
+      toast("Einstellungen gespeichert!", "success");
+      await loadTournament();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // JSON Export & Import (Lokal -> Render/Online)
+  document.getElementById("btn-export-json").addEventListener("click", async () => {
+    try {
+      const data = await api("/api/admin/export-songs", {
+        headers: { "X-Admin-Password": state.adminPassword },
+      });
+      if (!data.songs?.length) {
+        toast("Keine Songs zum Exportieren vorhanden.", "error");
+        return;
+      }
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "discord_top_songs.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast(`⬇️ ${data.songs.length} Songs als JSON exportiert!`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  const jsonFileInput = document.getElementById("json-file-input");
+  document.getElementById("btn-trigger-import-json").addEventListener("click", () => {
+    jsonFileInput.value = "";
+    jsonFileInput.click();
+  });
+
+  jsonFileInput.addEventListener("change", async () => {
+    const file = jsonFileInput.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const songs = Array.isArray(parsed) ? parsed : parsed.songs;
+      if (!Array.isArray(songs) || songs.length < 2) {
+        toast("Ungültige JSON-Datei (mindestens 2 Songs benötigt).", "error");
+        return;
+      }
+      const res = await api("/api/admin/import-json", {
+        method: "POST",
+        headers: { "X-Admin-Password": state.adminPassword },
+        body: JSON.stringify({
+          songs,
+          scan_info: parsed.scan_info || `JSON-Upload (${file.name})`,
+          reset_participants: true,
+        }),
+      });
+      clearActiveParticipant();
+      await loadTournament();
+      await loadAdminOverview();
+      toast(`⬆️ ${res.bracket_size} Songs erfolgreich hochgeladen!`, "success");
+    } catch (err) {
+      toast(`Upload fehlgeschlagen: ${err.message}`, "error");
+    }
+  });
+
+  // Demo laden
+  document.getElementById("btn-load-demo").addEventListener("click", async () => {
+    if (!confirm("64 Demo-Songs laden? (Bestehende Songs & Stimmen werden ersetzt)")) return;
+    try {
+      const res = await api("/api/admin/load-demo", {
+        method: "POST",
+        headers: { "X-Admin-Password": state.adminPassword },
+        body: JSON.stringify({ reset_participants: true }),
+      });
+      clearActiveParticipant();
+      await loadTournament();
+      await loadAdminOverview();
+      toast(`🎵 Top ${res.bracket_size} Demo-Songs erfolgreich geladen!`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Stimmen zurücksetzen
+  document.getElementById("btn-reset-votes").addEventListener("click", async () => {
+    if (!confirm("Wirklich ALLE Teilnehmer und Stimmen löschen?")) return;
+    try {
+      const res = await api("/api/admin/reset-participants", {
+        method: "POST",
+        headers: { "X-Admin-Password": state.adminPassword },
+      });
+      clearActiveParticipant();
+      await loadTournament();
+      await loadAdminOverview();
+      toast(`${res.deleted_count} Teilnehmer zurückgesetzt.`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Manueller Import
+  document.getElementById("btn-manual-import").addEventListener("click", async () => {
+    const raw = document.getElementById("manual-import-text").value;
+    const reset = document.getElementById("manual-reset-votes").checked;
+    try {
+      const res = await api("/api/admin/import-manual", {
+        method: "POST",
+        headers: { "X-Admin-Password": state.adminPassword },
+        body: JSON.stringify({ raw_text: raw, reset_participants: reset }),
+      });
+      if (reset) clearActiveParticipant();
+      await loadTournament();
+      await loadAdminOverview();
+      toast(`✅ ${res.bracket_size} Songs erfolgreich importiert!`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Tastatur-Shortcuts in der Duell-Arena
+  document.addEventListener("keydown", (e) => {
+    if (state.activeView !== "arena" || !state.currentMatch || !state.participant) return;
+    const tag = (e.target?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+
+    if (e.key === "1" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      pickWinner(state.currentMatch.songA.id);
+    } else if (e.key === "2" || e.key === "ArrowRight") {
+      e.preventDefault();
+      pickWinner(state.currentMatch.songB.id);
+    } else if (e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      undoLastPick();
+    }
+  });
+}
+
+// --- Boot ---
+(async function boot() {
+  bindEvents();
+  try {
+    await loadTournament();
+    if (window.location.hash === "#results") {
+      switchView("results");
+    } else {
+      renderArena();
+    }
+  } catch (err) {
+    toast(`Startfehler: ${err.message}`, "error");
+  }
+})();

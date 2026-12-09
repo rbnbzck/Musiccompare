@@ -1,0 +1,385 @@
+"""FastAPI Web-Server für das Discord Musik-KO-Turnier (Top 64)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from config import settings
+from database import Database
+from demo_songs import get_demo_songs
+from scoring import (
+    evaluate_tournament,
+    format_results_markdown,
+    get_round_name,
+    validate_and_clean_picks,
+)
+from song_parser import parse_manual_song_list
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+
+
+# --- Pydantic Schemas (Top-Level für FastAPI Type-Resolution) ---
+class JoinRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=40)
+    edit_token: str | None = None
+
+
+class SavePicksRequest(BaseModel):
+    edit_token: str
+    picks: dict[str, int] = Field(default_factory=dict)
+
+
+class AdminSettingsRequest(BaseModel):
+    tournament_title: str | None = None
+    status: str | None = None  # 'open' | 'closed'
+    reveal_results: str | None = None  # '0' | '1' | '2'
+
+
+class AdminManualImportRequest(BaseModel):
+    raw_text: str
+    reset_participants: bool = True
+
+
+class AdminSongUpdateRequest(BaseModel):
+    title: str | None = None
+    artist: str | None = None
+    play_count: int | None = None
+    url: str | None = None
+    thumbnail: str | None = None
+
+
+class AdminDemoRequest(BaseModel):
+    reset_participants: bool = True
+
+
+class AdminJsonImportRequest(BaseModel):
+    songs: list[dict[str, Any]]
+    scan_info: str = ""
+    reset_participants: bool = True
+
+
+def create_app(db_path: str | None = None, database_url: str | None = None) -> FastAPI:
+    app = FastAPI(title="Discord Musik-KO-Turnier", version="1.0.0")
+    db = Database(db_path=db_path, database_url=database_url)
+
+    def verify_admin(x_admin_password: str | None) -> None:
+        if settings.admin_password and (x_admin_password or "") != settings.admin_password:
+            raise HTTPException(status_code=403, detail="Falsches Admin-Passwort.")
+
+    # --- Public Tournament API ---
+    @app.get("/api/tournament")
+    def get_tournament() -> dict[str, Any]:
+        cfg = db.get_settings()
+        songs = db.get_songs()
+        slots = db.get_seeded_bracket_slots()
+        bracket_size = len(slots)
+        participants = db.list_participants()
+        completed_count = sum(1 for p in participants if p["is_completed"])
+
+        rounds_meta = []
+        if bracket_size >= 2:
+            import math
+
+            total_rounds = int(math.log2(bracket_size))
+            for r in range(total_rounds):
+                rounds_meta.append(
+                    {
+                        "round_idx": r,
+                        "name": get_round_name(bracket_size, r),
+                        "match_count": bracket_size // (2 ** (r + 1)),
+                        "points_per_win": 2 ** r,
+                    }
+                )
+
+        return {
+            "title": cfg.get("tournament_title", settings.tournament_title),
+            "status": cfg.get("status", "open"),
+            "reveal_results": cfg.get("reveal_results", "1"),
+            "last_scan_info": cfg.get("last_scan_info", ""),
+            "bracket_size": bracket_size,
+            "total_songs_loaded": len(songs),
+            "total_matches": max(0, bracket_size - 1),
+            "rounds": rounds_meta,
+            "slots": slots,
+            "songs_by_seed": songs,
+            "total_participants": len(participants),
+            "completed_participants": completed_count,
+            "discord_bot_configured": bool(settings.discord_token),
+            "admin_password_required": bool(settings.admin_password),
+        }
+
+    @app.post("/api/participants")
+    def join_or_resume_participant(payload: JoinRequest) -> dict[str, Any]:
+        cfg = db.get_settings()
+        try:
+            participant, is_new = db.create_or_get_participant(
+                payload.username, edit_token=payload.edit_token
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        if is_new and cfg.get("status") != "open":
+            db.delete_participant(participant["id"])
+            raise HTTPException(
+                status_code=403,
+                detail="Das Turnier ist bereits beendet. Neue Teilnahmen sind geschlossen.",
+            )
+
+        # Wenn der Name bereits existiert, aber kein passender edit_token mitgesendet wurde
+        if not is_new and "edit_token" not in participant:
+            # Wenn der Baum noch nicht abgeschlossen ist und kein Token mitgeschickt wurde,
+            # informieren wir freundlich, dass der Name bereits vergeben ist.
+            return {
+                "status": "exists_readonly",
+                "message": "Dieser Name existiert bereits. Du kannst das Ergebnis ansehen oder einen anderen Namen wählen.",
+                "participant": participant,
+            }
+
+        return {
+            "status": "created" if is_new else "resumed",
+            "participant": participant,
+        }
+
+    @app.get("/api/participants/{participant_id}")
+    def get_participant_detail(participant_id: str) -> dict[str, Any]:
+        participant = db.get_participant(participant_id)
+        if not participant:
+            raise HTTPException(status_code=404, detail="Teilnehmer nicht gefunden.")
+        return participant
+
+    @app.put("/api/participants/{participant_id}/picks")
+    def save_picks(participant_id: str, payload: SavePicksRequest) -> dict[str, Any]:
+        cfg = db.get_settings()
+        if cfg.get("status") != "open":
+            raise HTTPException(
+                status_code=403, detail="Das Turnier ist geschlossen — Änderungen nicht mehr möglich."
+            )
+
+        slots = db.get_seeded_bracket_slots()
+        if len(slots) < 2:
+            raise HTTPException(status_code=400, detail="Es sind noch keine Turnier-Songs geladen.")
+
+        clean_picks, winner_song_id, is_completed = validate_and_clean_picks(slots, payload.picks)
+        try:
+            updated = db.save_participant_picks(
+                participant_id=participant_id,
+                edit_token=payload.edit_token,
+                picks=clean_picks,
+                winner_song_id=winner_song_id,
+                is_completed=is_completed,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        return {
+            "participant": updated,
+            "valid_picks_count": len(clean_picks),
+            "total_matches": len(slots) - 1,
+            "is_completed": is_completed,
+        }
+
+    @app.get("/api/results")
+    def get_results(
+        participant_id: str | None = None,
+        x_admin_password: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        cfg = db.get_settings()
+        reveal_mode = cfg.get("reveal_results", "1")
+        is_admin = bool(
+            not settings.admin_password
+            or (x_admin_password and x_admin_password == settings.admin_password)
+        )
+
+        locked = False
+        lock_reason = ""
+        if reveal_mode == "0" and cfg.get("status") == "open" and not is_admin:
+            locked = True
+            lock_reason = "Die Gesamtauswertung wird erst nach Abschluss des Turniers vom Admin freigegeben."
+        elif reveal_mode == "1" and cfg.get("status") == "open" and not is_admin:
+            p = db.get_participant(participant_id) if participant_id else None
+            if not (p and p.get("is_completed")):
+                locked = True
+                lock_reason = "Schließe zuerst deinen eigenen KO-Turnierbaum ab, um die Gesamtauswertung spoilerfrei zu sehen!"
+
+        slots = db.get_seeded_bracket_slots()
+        participants = db.list_participants()
+
+        if locked:
+            return {
+                "locked": True,
+                "lock_reason": lock_reason,
+                "total_participants": len(participants),
+                "completed_participants": sum(1 for p in participants if p["is_completed"]),
+            }
+
+        results = evaluate_tournament(slots, participants)
+        results["locked"] = False
+        results["discord_markdown"] = format_results_markdown(
+            cfg.get("tournament_title", settings.tournament_title), results
+        )
+        return results
+
+    # --- Admin API ---
+    @app.post("/api/admin/auth")
+    def check_admin_auth(x_admin_password: str | None = Header(default=None)) -> dict[str, Any]:
+        verify_admin(x_admin_password)
+        return {"ok": True}
+
+    @app.get("/api/admin/overview")
+    def admin_overview(x_admin_password: str | None = Header(default=None)) -> dict[str, Any]:
+        verify_admin(x_admin_password)
+        return {
+            "settings": db.get_settings(),
+            "songs": db.get_songs(),
+            "raw_songs_count": len(db.get_raw_songs(limit=1000)),
+            "participants": db.list_participants(),
+            "db_backend": db.backend_name,
+        }
+
+    @app.get("/api/admin/export-songs")
+    def admin_export_songs(x_admin_password: str | None = Header(default=None)) -> dict[str, Any]:
+        verify_admin(x_admin_password)
+        cfg = db.get_settings()
+        songs = db.get_songs()
+        return {
+            "tournament_title": cfg.get("tournament_title", settings.tournament_title),
+            "scan_info": cfg.get("last_scan_info", ""),
+            "songs": songs,
+        }
+
+    @app.post("/api/admin/import-json")
+    def admin_import_json(
+        payload: AdminJsonImportRequest,
+        x_admin_password: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        verify_admin(x_admin_password)
+        if len(payload.songs) < 2:
+            raise HTTPException(
+                status_code=400,
+                detail="Die JSON-Datei muss mindestens 2 Songs enthalten.",
+            )
+        cleaned = []
+        for idx, s in enumerate(payload.songs):
+            cleaned.append(
+                {
+                    "norm_key": s.get("norm_key") or f"json:{idx}:{s.get('spotify_id') or s.get('youtube_id') or s.get('title', '')}",
+                    "title": str(s.get("title", f"Song #{idx + 1}")).strip() or f"Song #{idx + 1}",
+                    "artist": str(s.get("artist", "")).strip(),
+                    "play_count": max(1, int(s.get("play_count", 1))),
+                    "url": str(s.get("url", "")).strip(),
+                    "youtube_id": str(s.get("youtube_id", "")).strip(),
+                    "spotify_id": str(s.get("spotify_id", "")).strip(),
+                    "thumbnail": str(s.get("thumbnail", "")).strip(),
+                    "source_bot": str(s.get("source_bot", "JSON-Import")).strip(),
+                }
+            )
+        summary = db.save_scraped_and_top_songs(
+            cleaned,
+            max_songs=64,
+            scan_info=payload.scan_info or f"JSON-Upload ({len(cleaned)} Songs)",
+            reset_participants=payload.reset_participants,
+        )
+        return summary
+
+    @app.put("/api/admin/settings")
+    def update_admin_settings(
+        payload: AdminSettingsRequest,
+        x_admin_password: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        verify_admin(x_admin_password)
+        if payload.tournament_title is not None and payload.tournament_title.strip():
+            db.set_setting("tournament_title", payload.tournament_title.strip())
+        if payload.status in ("open", "closed"):
+            db.set_setting("status", payload.status)
+        if payload.reveal_results in ("0", "1", "2"):
+            db.set_setting("reveal_results", payload.reveal_results)
+        return {"settings": db.get_settings()}
+
+    @app.post("/api/admin/load-demo")
+    def admin_load_demo(
+        payload: AdminDemoRequest,
+        x_admin_password: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        verify_admin(x_admin_password)
+        demo = get_demo_songs()
+        summary = db.save_scraped_and_top_songs(
+            demo,
+            max_songs=64,
+            scan_info="Demo-Datensatz geladen (64 bekannte Songs mit YouTube-Previews)",
+            reset_participants=payload.reset_participants,
+        )
+        return summary
+
+    @app.post("/api/admin/import-manual")
+    def admin_import_manual(
+        payload: AdminManualImportRequest,
+        x_admin_password: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        verify_admin(x_admin_password)
+        parsed = parse_manual_song_list(payload.raw_text)
+        if len(parsed) < 2:
+            raise HTTPException(
+                status_code=400,
+                detail="Bitte mindestens 2 Songs eingeben (ideal: 64 Zeilen für ein 64er-Turnier).",
+            )
+        parsed.sort(key=lambda s: -s["play_count"])
+        summary = db.save_scraped_and_top_songs(
+            parsed,
+            max_songs=64,
+            scan_info=f"Manueller Import ({len(parsed)} Songs)",
+            reset_participants=payload.reset_participants,
+        )
+        return summary
+
+    @app.put("/api/admin/songs/{song_id}")
+    def admin_update_song(
+        song_id: int,
+        payload: AdminSongUpdateRequest,
+        x_admin_password: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        verify_admin(x_admin_password)
+        updated = db.update_song(song_id, payload.model_dump())
+        if not updated:
+            raise HTTPException(status_code=404, detail="Song nicht gefunden.")
+        return updated
+
+    @app.delete("/api/admin/participants/{participant_id}")
+    def admin_delete_participant(
+        participant_id: str,
+        x_admin_password: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        verify_admin(x_admin_password)
+        ok = db.delete_participant(participant_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Teilnehmer nicht gefunden.")
+        return {"deleted": True}
+
+    @app.post("/api/admin/reset-participants")
+    def admin_reset_participants(
+        x_admin_password: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        verify_admin(x_admin_password)
+        count = db.reset_participants()
+        return {"deleted_count": count}
+
+    # --- Static Frontend ---
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    @app.get("/")
+    def serve_index() -> FileResponse:
+        return FileResponse(str(STATIC_DIR / "index.html"))
+
+    return app
+
+
+app = create_app()

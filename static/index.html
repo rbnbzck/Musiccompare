@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Discord Musik-KO-Turnier</title>
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
+</head>
+<body>
+  <div class="bg-glow bg-glow-1"></div>
+  <div class="bg-glow bg-glow-2"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" id="brand-home" role="button" tabindex="0">
+        <span class="brand-icon">🎵</span>
+        <div>
+          <div class="brand-title" id="nav-title">Discord Musik-KO-Turnier</div>
+          <div class="brand-sub" id="nav-subtitle">Top 64 KO-System</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Hauptnavigation">
+        <button class="nav-tab active" data-view="arena">⚔️ Duell-Arena</button>
+        <button class="nav-tab" data-view="bracket">🌳 Turnierbaum</button>
+        <button class="nav-tab" data-view="results">🏆 Auswertung</button>
+        <button class="nav-tab" data-view="admin">⚙️ Admin</button>
+      </nav>
+
+      <div class="user-pill hidden" id="user-pill">
+        <span class="user-dot"></span>
+        <span id="user-pill-name"></span>
+        <button class="btn-ghost-xs" id="btn-switch-user" title="Nutzer wechseln">Wechseln</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Toast-Benachrichtigungen -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <!-- VIEW: ARENA -->
+    <section id="view-arena" class="view active">
+      <!-- Keine Songs geladen -->
+      <div id="empty-songs-card" class="card center-card hidden">
+        <div class="hero-emoji">🎧</div>
+        <h1>Noch keine Lieder im Turnier</h1>
+        <p class="muted">
+          Scanne euren Discord Musikbot-Channel mit <code>/scan</code> oder lade im Admin-Bereich
+          sofort den <strong>Top-64 Demo-Datensatz</strong> zum Testen.
+        </p>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="btn-go-admin-empty">⚙️ Zum Admin-Bereich</button>
+        </div>
+      </div>
+
+      <!-- Join / Login Karte -->
+      <div id="join-card" class="card center-card hidden">
+        <div class="status-row">
+          <span class="badge badge-blurple" id="join-badge-size">Top 64</span>
+          <span class="badge badge-pink" id="join-badge-participants">0 fertige Teilnehmer</span>
+          <span class="badge" id="join-badge-status">🟢 Offen</span>
+        </div>
+        <h1 id="join-title">Discord Musik-KO-Turnier</h1>
+        <p class="muted" id="join-desc">
+          Tritt mit deinem eigenen 64er-KO-Baum an! Wähle in jedem Duell deinen Favoriten,
+          hör direkt per YouTube/Spotify rein und hilf mit, den ultimativen Server-Siegersong zu küren.
+        </p>
+
+        <form id="join-form" class="join-form">
+          <input
+            type="text"
+            id="username-input"
+            class="input"
+            placeholder="Dein Discord-Name (z. B. Robin)"
+            minlength="2"
+            maxlength="40"
+            required
+            autocomplete="nickname"
+          />
+          <button type="submit" class="btn btn-primary btn-lg">Turnier starten 🚀</button>
+        </form>
+
+        <p class="tiny muted" id="join-scan-info"></p>
+      </div>
+
+      <!-- Aktive Duell-Arena -->
+      <div id="duel-stage" class="hidden">
+        <div class="stage-header card">
+          <div class="stage-meta">
+            <span class="round-pill" id="round-label">Runde der 64</span>
+            <span class="match-counter" id="match-counter">Duell 1 / 32</span>
+            <span class="save-indicator" id="save-indicator">💾 Gespeichert</span>
+          </div>
+          <div class="progress-wrap">
+            <div class="progress-bar">
+              <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+            </div>
+            <span class="progress-text" id="progress-text">0 / 63 (0%)</span>
+          </div>
+          <div class="stage-actions">
+            <button class="btn btn-secondary btn-sm" id="btn-undo" title="Letzte Wahl rückgängig (Z)">↩️ Zurück</button>
+            <button class="btn btn-secondary btn-sm" id="btn-open-bracket">🌳 Baum ansehen</button>
+          </div>
+        </div>
+
+        <div class="duel-grid" id="duel-grid">
+          <div class="song-card" id="card-left"></div>
+          <div class="vs-divider">
+            <div class="vs-circle">VS</div>
+            <div class="kbd-hint">Tasten <code>1</code> / <code>2</code> oder <code>←</code> / <code>→</code></div>
+          </div>
+          <div class="song-card" id="card-right"></div>
+        </div>
+      </div>
+
+      <!-- Persönlicher Gewinner (nach 63/63 Duellen) -->
+      <div id="personal-winner-card" class="card winner-hero hidden">
+        <div class="trophy-glow">🏆</div>
+        <div class="badge badge-gold">Dein persönlicher Turniersieger</div>
+        <h1 id="pw-title">Song Title</h1>
+        <p class="winner-artist" id="pw-artist">Artist</p>
+        <div class="winner-stats" id="pw-meta"></div>
+        <div id="pw-player" class="winner-player"></div>
+        <div class="btn-row">
+          <button class="btn btn-primary btn-lg" id="btn-goto-results">🏆 Gesamtauswertung & Server-Sieger ansehen</button>
+          <button class="btn btn-secondary" id="btn-review-my-bracket">🌳 Meinen Turnierbaum ansehen / ändern</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW: BRACKET -->
+    <section id="view-bracket" class="view">
+      <div class="section-header">
+        <div>
+          <h2 id="bracket-heading">🌳 Turnierbaum</h2>
+          <p class="muted" id="bracket-subheading">Klicke auf ein Duell, um direkt dorthin zu springen oder deine Wahl zu ändern.</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-secondary btn-sm hidden" id="btn-bracket-back-mine">Zurück zu meinem Baum</button>
+          <button class="btn btn-primary btn-sm" id="btn-bracket-continue">⚔️ Weiter abstimmen</button>
+        </div>
+      </div>
+
+      <div class="bracket-viewport card">
+        <div id="bracket-tree" class="bracket-tree"></div>
+      </div>
+    </section>
+
+    <!-- VIEW: RESULTS -->
+    <section id="view-results" class="view">
+      <div id="results-locked" class="card center-card hidden">
+        <div class="hero-emoji">🔒</div>
+        <h2>Auswertung noch gesperrt</h2>
+        <p class="muted" id="results-lock-reason"></p>
+        <p class="tiny muted" id="results-lock-stats"></p>
+        <button class="btn btn-primary" id="btn-back-to-arena">⚔️ Jetzt meinen Turnierbaum abschließen</button>
+      </div>
+
+      <div id="results-empty" class="card center-card hidden">
+        <div class="hero-emoji">⏳</div>
+        <h2>Noch keine abgeschlossenen Turnierbäume</h2>
+        <p class="muted">Sobald das erste Mitglied alle Duelle abgeschlossen hat, erscheint hier der Gesamtsieger!</p>
+      </div>
+
+      <div id="results-content" class="hidden">
+        <!-- Gesamtsieger Hero -->
+        <div class="card winner-hero gold-border" id="overall-winner-card">
+          <div class="trophy-glow">👑</div>
+          <div class="badge badge-gold">OFFIZIELLER SERVER-GESAMTSIEGER</div>
+          <h1 id="ow-title">Song Title</h1>
+          <p class="winner-artist" id="ow-artist">Artist</p>
+          <div class="winner-stats" id="ow-stats"></div>
+          <div id="ow-player" class="winner-player"></div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btn-copy-discord">📋 Ergebnis für Discord kopieren</button>
+            <button class="btn btn-secondary" id="btn-view-consensus-bracket">🌳 Community-Konsens-Baum öffnen</button>
+          </div>
+        </div>
+
+        <!-- Podium Top 3 -->
+        <div class="podium-grid" id="podium-grid"></div>
+
+        <!-- Sub-Tabs für Rangliste & Teilnehmer -->
+        <div class="card">
+          <div class="subtab-bar">
+            <button class="subtab active" data-res-tab="leaderboard">📊 Top 64 Gesamtrangliste</button>
+            <button class="subtab" data-res-tab="voters">👥 Teilnehmer & ihre Sieger (<span id="voters-count">0</span>)</button>
+          </div>
+
+          <div id="res-tab-leaderboard">
+            <div class="table-controls">
+              <input type="search" id="leaderboard-search" class="input input-sm" placeholder="Song oder Künstler suchen..." />
+              <span class="tiny muted">Punkte pro Sieg: R64=1 · R32=2 · AF=4 · VF=8 · HF=16 · Finale=32 (max. 63 Pkt./Person)</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Platz</th>
+                    <th>Song</th>
+                    <th>Punkte</th>
+                    <th>👑 1. Plätze</th>
+                    <th>Siegquote</th>
+                    <th>Duell W/L</th>
+                    <th>Discord Plays</th>
+                    <th>Link</th>
+                  </tr>
+                </thead>
+                <tbody id="leaderboard-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="res-tab-voters" class="hidden">
+            <div class="voters-grid" id="voters-grid"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW: ADMIN -->
+    <section id="view-admin" class="view">
+      <div id="admin-login-card" class="card center-card">
+        <div class="hero-emoji">🔐</div>
+        <h2>Admin-Bereich</h2>
+        <p class="muted">Verwalte Lieder, lade Demo-Daten, importiere Listen oder gib den Gesamtsieger frei.</p>
+        <form id="admin-login-form" class="join-form">
+          <input type="password" id="admin-pw-input" class="input" placeholder="Admin-Passwort (Standard: admin)" required />
+          <button type="submit" class="btn btn-primary">Einloggen</button>
+        </form>
+      </div>
+
+      <div id="admin-panel" class="hidden">
+        <div class="admin-grid">
+          <!-- Schnellaktionen & Status -->
+          <div class="card">
+            <h3>⚙️ Turnier-Einstellungen</h3>
+            <form id="admin-settings-form" class="stack-form">
+              <label class="field">
+                <span>Turnier-Titel</span>
+                <input type="text" id="cfg-title" class="input" />
+              </label>
+              <label class="field">
+                <span>Turnier-Status</span>
+                <select id="cfg-status" class="input">
+                  <option value="open">🟢 Offen (Mitglieder können abstimmen)</option>
+                  <option value="closed">🔴 Beendet (Abstimmung gesperrt)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Auswertung / Spoiler-Schutz</span>
+                <select id="cfg-reveal" class="input">
+                  <option value="1">Nach eigenem Abschluss sichtbar (Empfohlen)</option>
+                  <option value="2">Immer für alle sichtbar</option>
+                  <option value="0">Geheim bis Turnier beendet wird</option>
+                </select>
+              </label>
+              <button type="submit" class="btn btn-primary">Einstellungen speichern</button>
+            </form>
+
+            <hr class="divider" />
+            <h4>☁️ Songs lokal ↔ Online übertragen</h4>
+            <p class="muted tiny">
+              Scanne lokal per <code>scan.bat</code>, lade hier deine Songs als JSON herunter und lade sie auf deiner Online-Seite wieder hoch.
+            </p>
+            <div class="btn-row wrap" style="margin-bottom: 14px;">
+              <button class="btn btn-secondary" id="btn-export-json">⬇️ Songs als JSON exportieren</button>
+              <button class="btn btn-primary" id="btn-trigger-import-json">⬆️ Song-JSON hochladen</button>
+              <input type="file" id="json-file-input" accept=".json,application/json" class="hidden" />
+            </div>
+
+            <hr class="divider" />
+            <h4>🧪 Schnelltest & Reset</h4>
+            <div class="btn-row wrap">
+              <button class="btn btn-secondary" id="btn-load-demo">🎵 Top 64 Demo-Songs laden</button>
+              <button class="btn btn-danger" id="btn-reset-votes">🗑️ Alle Stimmen zurücksetzen</button>
+            </div>
+          </div>
+
+          <!-- Discord-Bot Anleitung & Status -->
+          <div class="card">
+            <h3>🤖 Discord-Bot Integration</h3>
+            <div id="discord-status-box" class="info-box"></div>
+            <ol class="setup-steps">
+              <li>Kopiere <code>.env.example</code> zu <code>.env</code> und trage deinen <code>DISCORD_TOKEN</code> ein.</li>
+              <li>Aktiviere im Discord Developer Portal unter <strong>Bot</strong> den <strong>Message Content Intent</strong>.</li>
+              <li>Starte alles zusammen mit <code>python run.py</code>.</li>
+              <li>Führe im Discord-Musikchannel <code>/scan</code> aus — der Bot liest alle Lieder aus und speichert automatisch die <strong>Top 64</strong>!</li>
+              <li>Poste mit <code>/turnier</code> den Link für alle Mitglieder und verkünde am Ende mit <code>/gewinner</code> den Gesamtsieger.</li>
+            </ol>
+          </div>
+        </div>
+
+        <!-- Manueller Import -->
+        <div class="card">
+          <h3>📥 Manueller Song-Import (optional / Backup)</h3>
+          <p class="muted tiny">
+            Eine Zeile pro Song im Format: <code>Künstler - Titel | YouTube/Spotify-URL | Plays</code> (URL und Plays sind optional).
+          </p>
+          <textarea
+            id="manual-import-text"
+            class="input textarea"
+            rows="6"
+            placeholder="Queen - Bohemian Rhapsody | https://www.youtube.com/watch?v=fJ9rUzIMcZQ | 42&#10;Linkin Park - In The End | https://www.youtube.com/watch?v=eVTXPUF4Oz4 | 38"
+          ></textarea>
+          <div class="btn-row" style="margin-top: 10px;">
+            <label class="checkbox-label">
+              <input type="checkbox" id="manual-reset-votes" checked />
+              Bestehende Stimmen zurücksetzen
+            </label>
+            <button class="btn btn-primary" id="btn-manual-import">Importieren</button>
+          </div>
+        </div>
+
+        <!-- Teilnehmer-Verwaltung -->
+        <div class="card">
+          <h3>👥 Teilnehmer (<span id="admin-part-count">0</span>)</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Status</th>
+                  <th>Fortschritt</th>
+                  <th>Aktion</th>
+                </tr>
+              </thead>
+              <tbody id="admin-participants-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Top 64 Song-Liste bearbeiten -->
+        <div class="card">
+          <h3>🎵 Geladene Turnier-Songs (<span id="admin-songs-count">0</span>)</h3>
+          <p class="muted tiny">Hier kannst du Titel, Künstler oder YouTube/Spotify-Links einzelner Songs direkt korrigieren.</p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Seed</th>
+                  <th>Künstler</th>
+                  <th>Titel</th>
+                  <th>Plays</th>
+                  <th>URL (YouTube/Spotify)</th>
+                  <th>Speichern</th>
+                </tr>
+              </thead>
+              <tbody id="admin-songs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=4"></script>
+  <script src="https://open.spotify.com/embed/iframe-api/v1" async></script>
+</body>
+</html>
