@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from typing import Any
+from typing import Any, Callable
 
 ROUND_NAMES_BY_REMAINING = {
     128: "Runde der 128",
@@ -17,6 +17,18 @@ ROUND_NAMES_BY_REMAINING = {
 }
 
 DEFAULT_SCORING_MODE = "gentle"
+SKIP_PICK = 0  # In Runde der 64: beide Songs 0 Punkte, nächster Gegner erhält Freilos
+
+
+def get_skip_allowed_round(bracket_size: int) -> int | None:
+    """Gibt den Runden-Index der 'Runde der 64' zurück (wo Skip erlaubt ist), oder None."""
+    if bracket_size < 64 or (bracket_size & (bracket_size - 1)) != 0:
+        return None
+    total_rounds = int(math.log2(bracket_size))
+    for r in range(total_rounds):
+        if bracket_size // (2 ** r) == 64:
+            return r
+    return None
 
 SCORING_MODES: dict[str, dict[str, str]] = {
     "gentle": {
@@ -131,25 +143,26 @@ def _resolve_match_pair(
     )
 
 
-def validate_and_clean_picks(
+def analyze_participant_picks(
     slots: list[dict[str, Any] | None], raw_picks: dict[str, Any]
-) -> tuple[dict[str, int], int | None, bool]:
-    """Validiert Picks eines Teilnehmers entlang des KO-Baums (inkl. automatischer Freilose)
-    und bereinigt veraltete Folge-Picks.
+) -> tuple[dict[str, int], int | None, bool, int]:
+    """Validiert Picks inkl. Quali-Freilosen, R64-Skip (SKIP_PICK=0) und daraus folgenden R32+-Freilosen.
 
-    Returns: (clean_picks, winner_song_id, is_completed)
+    Returns: (clean_picks, winner_song_id, is_completed, playable_matches_count)
     """
     size = len(slots)
     if size < 2 or (size & (size - 1)) != 0:
-        return {}, None, False
+        return {}, None, False, 0
 
     real_songs = [s for s in slots if s is not None]
     if len(real_songs) < 2:
-        return {}, None, False
+        return {}, None, False, 0
 
     total_rounds = int(math.log2(size))
+    skip_round = get_skip_allowed_round(size)
     clean: dict[str, int] = {}
     resolved: dict[str, int] = {}
+    playable_matches = 0
 
     for r in range(total_rounds):
         matches_in_round = size // (2 ** (r + 1))
@@ -157,7 +170,7 @@ def validate_and_clean_picks(
             match_key = f"r{r}-m{m}"
             comp_a, comp_b = _resolve_match_pair(slots, resolved, r, m)
 
-            # Freilos (Bye) in Runde 0 -> einziger Teilnehmer rückt automatisch weiter
+            # Freilos (Bye) in Runde 0 (Quali) -> einziger Teilnehmer rückt automatisch weiter
             if r == 0 and (comp_a is None) != (comp_b is None):
                 resolved[match_key] = comp_a if comp_a is not None else comp_b  # type: ignore[assignment]
                 continue
@@ -165,6 +178,18 @@ def validate_and_clean_picks(
             if comp_a is None or comp_b is None:
                 continue
 
+            # Kaskadierendes Doppel-Skip (beide Vorgänger-Duelle wurden übersprungen)
+            if comp_a == SKIP_PICK and comp_b == SKIP_PICK:
+                resolved[match_key] = SKIP_PICK
+                continue
+
+            # Freilos durch übersprungenes Nachbar-Duell in Runde der 64!
+            if (comp_a == SKIP_PICK) != (comp_b == SKIP_PICK):
+                resolved[match_key] = comp_a if comp_a > 0 else comp_b
+                continue
+
+            # Reguläres, spielbares Duell zwischen zwei echten Songs
+            playable_matches += 1
             chosen = raw_picks.get(match_key)
             try:
                 chosen_int = int(chosen) if chosen is not None else None
@@ -174,11 +199,31 @@ def validate_and_clean_picks(
             if chosen_int in (comp_a, comp_b):
                 clean[match_key] = chosen_int
                 resolved[match_key] = chosen_int
+            elif skip_round is not None and r == skip_round and chosen_int == SKIP_PICK:
+                clean[match_key] = SKIP_PICK
+                resolved[match_key] = SKIP_PICK
 
     final_key = f"r{total_rounds - 1}-m0"
-    winner_song_id = resolved.get(final_key)
-    expected_picks = len(real_songs) - 1
-    is_completed = len(clean) == expected_picks and winner_song_id is not None
+    final_val = resolved.get(final_key)
+    winner_song_id = final_val if (final_val is not None and final_val > 0) else None
+    # Abgeschlossen wenn alle derzeit spielbaren Duelle entschieden sind & ein echter Sieger feststeht
+    # (falls ein R32-Match noch offene Vorgänger hat, ist final_val None -> is_completed False!)
+    is_completed = (
+        playable_matches > 0
+        and len(clean) == playable_matches
+        and winner_song_id is not None
+    )
+    return clean, winner_song_id, is_completed, playable_matches
+
+
+def validate_and_clean_picks(
+    slots: list[dict[str, Any] | None], raw_picks: dict[str, Any]
+) -> tuple[dict[str, int], int | None, bool]:
+    """Validiert Picks eines Teilnehmers entlang des KO-Baums (inkl. Freilose & R64-Skip).
+
+    Returns: (clean_picks, winner_song_id, is_completed)
+    """
+    clean, winner_song_id, is_completed, _ = analyze_participant_picks(slots, raw_picks)
     return clean, winner_song_id, is_completed
 
 
@@ -186,9 +231,11 @@ def evaluate_tournament(
     slots: list[dict[str, Any] | None],
     participants: list[dict[str, Any]],
     scoring_mode: str = DEFAULT_SCORING_MODE,
+    slots_provider: Callable[[str], list[dict[str, Any] | None]] | None = None,
 ) -> dict[str, Any]:
-    """Berechnet Gesamtsieger, Rangliste, Community-Konsens-Baum, Analysen & Teilnehmer-Übersicht
-    (unterstützt sowohl reine Zweierpotenz-Bäume als auch Play-In-/Freilos-Bäume wie 83 Songs).
+    """Berechnet Gesamtsieger, Rangliste, Community-Konsens-Baum, Analysen & Teilnehmer-Übersicht.
+    Unterstützt sowohl gemeinsame Turnierbäume als auch individuelle Zufalls-Bäume pro Mitglied
+    (über slots_provider(participant_id)).
     """
     size = len(slots)
     real_songs = [s for s in slots if s is not None]
@@ -235,19 +282,21 @@ def evaluate_tournament(
     h2h: dict[tuple[int, int], int] = defaultdict(int)
     match_votes: dict[str, dict[int, int]] = defaultdict(lambda: defaultdict(int))
     song_round_history: dict[int, list[int]] = {s["id"]: [] for s in real_songs}
-    valid_participants: list[tuple[dict[str, Any], dict[str, int]]] = []
+    valid_participants: list[tuple[dict[str, Any], dict[int, int]]] = []
     total_decisions = 0
     upset_decisions = 0
+    skipped_decisions = 0
 
     participant_winners: list[dict[str, Any]] = []
 
     for p in completed:
-        clean_picks, winner_id, is_done = validate_and_clean_picks(slots, p.get("picks") or {})
+        p_slots = slots_provider(p["id"]) if slots_provider else slots
+        clean_picks, winner_id, is_done = validate_and_clean_picks(p_slots, p.get("picks") or {})
         if not is_done or winner_id is None:
             continue
-        valid_participants.append((p, clean_picks))
 
         furthest_round: dict[int, int] = {s["id"]: 0 for s in real_songs}
+        voter_points: dict[int, int] = {s["id"]: 0 for s in real_songs}
         resolved: dict[str, int] = {}
 
         for r in range(total_rounds):
@@ -261,9 +310,9 @@ def evaluate_tournament(
 
             for m in range(matches_in_round):
                 key = f"r{r}-m{m}"
-                comp_a, comp_b = _resolve_match_pair(slots, resolved, r, m)
+                comp_a, comp_b = _resolve_match_pair(p_slots, resolved, r, m)
 
-                # Automatisches Freilos in Runde 0
+                # Automatisches Freilos in Runde 0 (Quali)
                 if r == 0 and (comp_a is None) != (comp_b is None):
                     bye_winner = comp_a if comp_a is not None else comp_b
                     assert bye_winner is not None
@@ -271,9 +320,36 @@ def evaluate_tournament(
                     furthest_round[bye_winner] = max(furthest_round[bye_winner], 1)
                     continue
 
-                w = clean_picks.get(key)
-                if w is None or comp_a is None or comp_b is None:
+                if comp_a is None or comp_b is None:
                     continue
+
+                # Doppel-Skip-Kaskade -> leerer Ast
+                if comp_a == SKIP_PICK and comp_b == SKIP_PICK:
+                    resolved[key] = SKIP_PICK
+                    continue
+
+                # Freilos durch Skip des vorherigen Gegners -> Song rückt automatisch weiter & erhält Rundenpunkte!
+                if (comp_a == SKIP_PICK) != (comp_b == SKIP_PICK):
+                    bye_winner = comp_a if comp_a > 0 else comp_b
+                    resolved[key] = bye_winner
+                    stats[bye_winner]["points"] += round_pts
+                    voter_points[bye_winner] += round_pts
+                    furthest_round[bye_winner] = r + 1
+                    if total_rounds >= 2 and r == total_rounds - 2:
+                        stats[bye_winner]["final_appearances"] += 1
+                    if total_rounds >= 3 and r == total_rounds - 3:
+                        stats[bye_winner]["semifinal_appearances"] += 1
+                    continue
+
+                w = clean_picks.get(key)
+                if w is None:
+                    continue
+                if w == SKIP_PICK:
+                    # Beide Songs übersprungen -> 0 Punkte für beide!
+                    resolved[key] = SKIP_PICK
+                    skipped_decisions += 1
+                    continue
+
                 resolved[key] = w
                 loser = comp_b if w == comp_a else comp_a
 
@@ -282,6 +358,7 @@ def evaluate_tournament(
                     upset_decisions += 1
 
                 stats[w]["points"] += round_pts
+                voter_points[w] += round_pts
                 stats[w]["match_wins"] += 1
                 stats[loser]["match_losses"] += 1
                 furthest_round[w] = r + 1
@@ -298,6 +375,8 @@ def evaluate_tournament(
         for sid, reached in furthest_round.items():
             stats[sid]["round_reach_sum"] += reached
             song_round_history[sid].append(reached)
+
+        valid_participants.append((p, voter_points))
 
         win_song = songs_by_id.get(winner_id)
         participant_winners.append(
@@ -429,6 +508,7 @@ def evaluate_tournament(
         valid_participants=valid_participants,
         total_decisions=total_decisions,
         upset_decisions=upset_decisions,
+        skipped_decisions=skipped_decisions,
         total_rounds=total_rounds,
     )
 
@@ -458,6 +538,7 @@ def _compute_analytics(
     valid_participants: list[tuple[dict[str, Any], dict[str, int]]],
     total_decisions: int,
     upset_decisions: int,
+    skipped_decisions: int,
     total_rounds: int,
 ) -> dict[str, Any]:
     """Berechnet spannende Community-Analysen: Underdog, Overhyped, knappste Duelle,
@@ -586,20 +667,29 @@ def _compute_analytics(
         top_artists.append(a)
     top_artists.sort(key=lambda x: (-x["total_points"], -x["win_rate"], x["best_rank"]))
 
-    # 6. Teilnehmer-Vergleich: Mainstream-König, Hipster-Award, Musik-Seelenverwandte & Rivalen
+    # 6. Teilnehmer-Vergleich (funktioniert sowohl bei gemeinsamem als auch bei eigenem Random-Baum!):
+    #    Vergleicht die vergebenen Song-Punkte-Vektoren per Kosinus-Ähnlichkeit (0–100 %).
+    def _cosine_pct(vec_a: dict[int, float], vec_b: dict[int, float], keys: list[int]) -> float:
+        dot = sum(vec_a.get(k, 0.0) * vec_b.get(k, 0.0) for k in keys)
+        mag_a = math.sqrt(sum(vec_a.get(k, 0.0) ** 2 for k in keys))
+        mag_b = math.sqrt(sum(vec_b.get(k, 0.0) ** 2 for k in keys))
+        if mag_a == 0.0 or mag_b == 0.0:
+            return 0.0
+        return round((dot / (mag_a * mag_b)) * 100.0, 1)
+
+    song_ids = [e["song"]["id"] for e in leaderboard]
+    server_vec: dict[int, float] = {e["song"]["id"]: float(e["points"]) for e in leaderboard}
+
     voter_agreement = []
-    match_keys = list(consensus_picks.keys())
-    if match_keys:
-        for p, picks in valid_participants:
-            same = sum(1 for k in match_keys if picks.get(k) == consensus_picks.get(k))
-            pct = round((same / len(match_keys)) * 100, 1)
+    if song_ids:
+        for p, v_pts in valid_participants:
+            v_float = {k: float(v) for k, v in v_pts.items()}
+            pct = _cosine_pct(v_float, server_vec, song_ids)
             voter_agreement.append(
                 {
                     "participant_id": p["id"],
                     "username": p["username"],
                     "agreement_pct": pct,
-                    "matching_picks": same,
-                    "total_matches": len(match_keys),
                 }
             )
         voter_agreement.sort(key=lambda x: (-x["agreement_pct"], x["username"].lower()))
@@ -609,21 +699,20 @@ def _compute_analytics(
 
     soulmates = None
     rivals = None
-    if len(valid_participants) >= 2 and match_keys:
+    if len(valid_participants) >= 2 and song_ids:
         pairs = []
         for i in range(len(valid_participants)):
-            p1, picks1 = valid_participants[i]
+            p1, v1 = valid_participants[i]
+            v1_f = {k: float(v) for k, v in v1.items()}
             for j in range(i + 1, len(valid_participants)):
-                p2, picks2 = valid_participants[j]
-                same = sum(1 for k in match_keys if picks1.get(k) == picks2.get(k))
-                pct = round((same / len(match_keys)) * 100, 1)
+                p2, v2 = valid_participants[j]
+                v2_f = {k: float(v) for k, v in v2.items()}
+                pct = _cosine_pct(v1_f, v2_f, song_ids)
                 pairs.append(
                     {
                         "user_a": p1["username"],
                         "user_b": p2["username"],
                         "similarity_pct": pct,
-                        "same_picks": same,
-                        "total_matches": len(match_keys),
                     }
                 )
         if pairs:
@@ -644,6 +733,7 @@ def _compute_analytics(
             "total_decisions": total_decisions,
             "upset_decisions": upset_decisions,
             "upset_rate": upset_rate,
+            "skipped_decisions": skipped_decisions,
             "avg_consensus_agreement": avg_agreement,
             "unique_champions": len(champion_distribution),
             "total_rounds": total_rounds,

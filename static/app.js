@@ -3,10 +3,12 @@
 const STORAGE_USER_KEY = "ko_music_participant_v1";
 const STORAGE_ADMIN_KEY = "ko_music_admin_pw_v1";
 const STORAGE_VOLUME_KEY = "ko_music_volume_v1";
+const SKIP_PICK = 0;
 
 const state = {
   tournament: null,
   participant: null, // { id, username, edit_token, picks, is_completed, winner_song_id }
+  mySlots: null, // Persönlicher Zufalls-Turnierbaum dieses Mitglieds
   picks: {}, // { "r0-m0": songId, ... }
   history: [], // Undo-Stack von Match-IDs
   currentMatch: null, // { r, m, matchId, songA, songB }
@@ -296,46 +298,86 @@ function buildEmbedIframe(song, autoplay = false) {
   return "";
 }
 
-// --- Bracket Math (mirrors scoring.py inkl. Freilosen/Quali-Runde) ---
-function getSlotWinnerId(picks, r, m) {
-  const slots = state.tournament?.slots || [];
+// --- Bracket Math (mirrors scoring.py inkl. eigenem Random-Baum pro Mitglied & R64-Skip) ---
+function getMySlots() {
+  return state.mySlots || state.tournament?.slots || [];
+}
+
+function getSlotWinnerId(picks, r, m, customSlots = null) {
+  const slots = customSlots || getMySlots();
   if (r === 0) {
     const a = slots[2 * m] || null;
     const b = slots[2 * m + 1] || null;
-    if (a && !b) return a.id; // Automatisches Freilos (Bye)
+    if (a && !b) return a.id; // Automatisches Quali-Freilos
     if (!a && b) return b.id;
+  } else {
+    const prevA = getSlotWinnerId(picks, r - 1, 2 * m, slots);
+    const prevB = getSlotWinnerId(picks, r - 1, 2 * m + 1, slots);
+    if (prevA === null || prevB === null) return null;
+    if (prevA === SKIP_PICK && prevB === SKIP_PICK) return SKIP_PICK;
+    if (prevA === SKIP_PICK && prevB > 0) return prevB; // Freilos wegen Skip!
+    if (prevB === SKIP_PICK && prevA > 0) return prevA; // Freilos wegen Skip!
   }
-  const val = picks[`r${r}-m${m}`];
-  return val != null ? Number(val) : null;
+  const key = `r${r}-m${m}`;
+  if (!(key in picks) || picks[key] === null || picks[key] === undefined) return null;
+  return Number(picks[key]);
 }
 
-function getMatchCompetitors(picks, r, m) {
-  const slots = state.tournament?.slots || [];
+function getMatchCompetitors(picks, r, m, customSlots = null) {
+  const slots = customSlots || getMySlots();
   if (r === 0) {
     return [slots[2 * m] || null, slots[2 * m + 1] || null];
   }
-  const prevA = getSlotWinnerId(picks, r - 1, 2 * m);
-  const prevB = getSlotWinnerId(picks, r - 1, 2 * m + 1);
-  return [getSongById(prevA), getSongById(prevB)];
+  const prevA = getSlotWinnerId(picks, r - 1, 2 * m, slots);
+  const prevB = getSlotWinnerId(picks, r - 1, 2 * m + 1, slots);
+  return [
+    prevA === SKIP_PICK ? "SKIP" : getSongById(prevA),
+    prevB === SKIP_PICK ? "SKIP" : getSongById(prevB),
+  ];
+}
+
+function isRealSong(comp) {
+  return Boolean(comp && comp !== "SKIP" && typeof comp === "object");
 }
 
 function cleanPicksLocally(rawPicks) {
   const t = state.tournament;
   if (!t || t.bracket_size < 2) return {};
   const clean = {};
+  const skipRound = t.skip_allowed_round;
   for (const round of t.rounds) {
     for (let m = 0; m < round.match_count; m++) {
       const key = `r${round.round_idx}-m${m}`;
       const [a, b] = getMatchCompetitors(clean, round.round_idx, m);
-      // Freilose brauchen keinen Pick
-      if (!a || !b) continue;
+      // Freilose / Doppel-Skips brauchen keinen Pick
+      if (!isRealSong(a) || !isRealSong(b)) continue;
+      if (!(key in rawPicks) || rawPicks[key] === null || rawPicks[key] === undefined) continue;
       const chosen = Number(rawPicks[key]);
       if (chosen === a.id || chosen === b.id) {
         clean[key] = chosen;
+      } else if (skipRound !== null && round.round_idx === skipRound && chosen === SKIP_PICK) {
+        clean[key] = SKIP_PICK;
       }
     }
   }
   return clean;
+}
+
+function countPlayableMatchesForPicks(picks) {
+  const t = state.tournament;
+  if (!t || t.bracket_size < 2) return 0;
+  // Zählt alle regulär noch spielbaren Duelle (Basis - durch Skips entstandene Freilose)
+  let savedByes = 0;
+  for (const round of t.rounds) {
+    if (round.round_idx === 0) continue;
+    for (let m = 0; m < round.match_count; m++) {
+      const [a, b] = getMatchCompetitors(picks, round.round_idx, m);
+      if (a === "SKIP" || b === "SKIP") {
+        savedByes += 1;
+      }
+    }
+  }
+  return Math.max(1, (t.total_matches || 0) - savedByes);
 }
 
 function getRealMatchPositionInRound(roundIdx, matchIdx) {
@@ -343,20 +385,16 @@ function getRealMatchPositionInRound(roundIdx, matchIdx) {
   if (!t) return { pos: matchIdx + 1, total: 1 };
   const round = t.rounds[roundIdx];
   if (!round) return { pos: matchIdx + 1, total: 1 };
-  if (!(t.has_play_in && roundIdx === 0)) {
-    return { pos: matchIdx + 1, total: round.real_match_count || round.match_count };
-  }
   let pos = 0;
+  let total = 0;
   for (let m = 0; m < round.match_count; m++) {
-    const [a, b] = getMatchCompetitors(state.picks, 0, m);
-    if (a && b) {
-      pos += 1;
-      if (m === matchIdx) {
-        return { pos, total: round.real_match_count || pos };
-      }
+    const [a, b] = getMatchCompetitors(state.picks, roundIdx, m);
+    if (isRealSong(a) && isRealSong(b)) {
+      total += 1;
+      if (m === matchIdx) pos = total;
     }
   }
-  return { pos: 1, total: round.real_match_count || 1 };
+  return { pos: pos || 1, total: total || round.real_match_count || round.match_count };
 }
 
 function findNextUnpickedMatch() {
@@ -365,9 +403,9 @@ function findNextUnpickedMatch() {
   for (const round of t.rounds) {
     for (let m = 0; m < round.match_count; m++) {
       const key = `r${round.round_idx}-m${m}`;
-      if (!state.picks[key]) {
+      if (!(key in state.picks)) {
         const [a, b] = getMatchCompetitors(state.picks, round.round_idx, m);
-        if (a && b) {
+        if (isRealSong(a) && isRealSong(b)) {
           return { r: round.round_idx, m, matchId: key, songA: a, songB: b };
         }
       }
@@ -380,7 +418,8 @@ function getWinnerSongFromPicks(picks) {
   const t = state.tournament;
   if (!t || !t.rounds.length) return null;
   const lastRound = t.rounds[t.rounds.length - 1].round_idx;
-  return getSongById(getSlotWinnerId(picks, lastRound, 0));
+  const wId = getSlotWinnerId(picks, lastRound, 0);
+  return wId && wId > 0 ? getSongById(wId) : null;
 }
 
 // --- Navigation ---
@@ -428,7 +467,7 @@ async function loadTournament() {
             body: JSON.stringify({ username: saved.username, edit_token: saved.edit_token }),
           });
           if (res.participant && res.participant.edit_token) {
-            setActiveParticipant(res.participant);
+            setActiveParticipant(res.participant, res.slots || null);
           } else {
             localStorage.removeItem(STORAGE_USER_KEY);
           }
@@ -440,8 +479,11 @@ async function loadTournament() {
   }
 }
 
-function setActiveParticipant(participant) {
+function setActiveParticipant(participant, slots = null) {
   state.participant = participant;
+  if (Array.isArray(slots) && slots.length) {
+    state.mySlots = slots;
+  }
   state.picks = cleanPicksLocally(participant.picks || {});
   if (participant.edit_token) {
     localStorage.setItem(
@@ -460,6 +502,7 @@ function setActiveParticipant(participant) {
 
 function clearActiveParticipant() {
   state.participant = null;
+  state.mySlots = null;
   state.picks = {};
   state.history = [];
   state.currentMatch = null;
@@ -507,10 +550,11 @@ function renderArena() {
     state.currentMatch = findNextUnpickedMatch();
   }
 
-  const totalMatches = t.total_matches;
+  const totalMatches = countPlayableMatchesForPicks(state.picks);
   const pickedCount = Object.keys(state.picks).length;
+  const personalWinner = getWinnerSongFromPicks(state.picks);
 
-  if (!state.currentMatch && pickedCount >= totalMatches) {
+  if (!state.currentMatch && pickedCount >= totalMatches && personalWinner) {
     renderPersonalWinner();
     winnerCard.classList.remove("hidden");
     return;
@@ -519,11 +563,17 @@ function renderArena() {
   if (!state.currentMatch) {
     state.currentMatch = findNextUnpickedMatch();
   }
+  if (!state.currentMatch) {
+    // Falls jemand alle R64-Duelle geskippt hat, gibt es keinen Sieger -> Hinweis + zurück zum Baum
+    toast("Du hast alle Duelle übersprungen — wähle mindestens einen Song im Turnierbaum!", "error");
+    switchView("bracket");
+    return;
+  }
 
   duelStage.classList.remove("hidden");
   const m = state.currentMatch;
   const roundMeta = t.rounds[m.r];
-  const pct = Math.round((pickedCount / totalMatches) * 100);
+  const pct = Math.min(100, Math.round((pickedCount / totalMatches) * 100));
 
   const { pos: displayPos, total: displayTotal } = getRealMatchPositionInRound(m.r, m.m);
   document.getElementById("round-label").textContent = roundMeta.name;
@@ -531,6 +581,19 @@ function renderArena() {
   document.getElementById("progress-fill").style.width = `${pct}%`;
   document.getElementById("progress-text").textContent = `${pickedCount} / ${totalMatches} (${pct}%)`;
   document.getElementById("btn-undo").disabled = state.history.length === 0;
+
+  // Skip-Button nur in der Runde der 64 anzeigen!
+  const skipBar = document.getElementById("r64-skip-bar");
+  const skipBtn = document.getElementById("btn-skip-match");
+  if (skipBar && skipBtn) {
+    const canSkip = t.skip_allowed_round !== null && m.r === t.skip_allowed_round;
+    skipBar.classList.toggle("hidden", !canSkip);
+    const alreadySkipped = state.picks[m.matchId] === SKIP_PICK;
+    skipBtn.classList.toggle("is-skipped", alreadySkipped);
+    skipBtn.textContent = alreadySkipped
+      ? "⏭️ Übersprungen (Klicken zum Bestätigen)"
+      : "⏭️ Skip - (0 Punkte)";
+  }
 
   destroyDuelPlayers();
   const gen = duelRenderGen;
@@ -554,9 +617,14 @@ function renderSongCard(containerId, song, side, isPicked, gen) {
   const dzId = extractDeezerId(song.url);
   const hasEmbed = Boolean(song.spotify_id || song.youtube_id || dzId);
 
+  const isRandom = state.tournament?.draw_mode === "random";
+  const leftTagHtml = isRandom
+    ? `<span></span>`
+    : `<span class="seed-tag">Seed #${song.seed}</span>`;
+
   el.innerHTML = `
     <div class="song-card-top">
-      <span class="seed-tag">Seed #${song.seed}</span>
+      ${leftTagHtml}
       <span class="plays-tag">🔥 ${song.play_count}x gespielt</span>
     </div>
     <div class="song-body">
@@ -649,6 +717,127 @@ function renderSongCard(containerId, song, side, isPicked, gen) {
   loadAndBindPreview(side, song, gen, openEmbed);
 }
 
+function normPreviewWords(text) {
+  const cleaned = String(text || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\(\[][^)\]]*[\)\]]/g, " ")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  return new Set(cleaned.split(/\s+/).filter((w) => w.length >= 2));
+}
+
+function previewMatchesClient(songArtist, songTitle, candArtist, candTitle) {
+  const sa = normPreviewWords(songArtist);
+  const st = normPreviewWords(songTitle);
+  const ca = normPreviewWords(candArtist);
+  const ct = normPreviewWords(candTitle);
+  if (st.size > 0) {
+    let hit = 0;
+    st.forEach((w) => {
+      if (ct.has(w)) hit += 1;
+    });
+    if (hit / st.size < 0.5) return false;
+  }
+  if (sa.size > 0) {
+    let hit = 0;
+    sa.forEach((w) => {
+      if (ca.has(w)) hit += 1;
+    });
+    if (hit / sa.size < 0.5) return false;
+  }
+  return true;
+}
+
+// Direkter Browser-JSONP-Abruf bei Deezer (nutzt die eigene IP statt Render-Cloud-IP -> kein Rate-Limit!)
+function fetchDeezerPreviewJsonp(song) {
+  return new Promise((resolve) => {
+    const query = `${song.artist || ""} ${song.title || ""}`.trim();
+    if (!query) {
+      resolve(null);
+      return;
+    }
+    const cbName = `__dzCb_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    const script = document.createElement("script");
+    let finished = false;
+
+    const cleanup = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      try {
+        delete window[cbName];
+      } catch {
+        window[cbName] = undefined;
+      }
+      script.remove();
+    };
+
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve(null);
+    }, 4500);
+
+    window[cbName] = (payload) => {
+      cleanup();
+      const list = payload?.data || [];
+      for (const item of list) {
+        if (!item?.preview) continue;
+        const ca = item.artist?.name || "";
+        const ct = item.title || "";
+        if (previewMatchesClient(song.artist, song.title, ca, ct)) {
+          resolve({
+            preview_url: item.preview,
+            fallback_preview_url: "",
+            cover_url: item.album?.cover_medium || song.thumbnail || "",
+          });
+          return;
+        }
+      }
+      resolve(null);
+    };
+
+    script.onerror = () => {
+      cleanup();
+      resolve(null);
+    };
+    script.src = `https://api.deezer.com/search?q=${encodeURIComponent(
+      query
+    )}&limit=5&output=jsonp&callback=${cbName}`;
+    document.head.appendChild(script);
+  });
+}
+
+async function resolveSongPreviewData(song, forceRefresh = false) {
+  if (!forceRefresh) {
+    const cached = previewCacheClient.get(song.id);
+    if (cached && cached.preview_url && Date.now() - cached._fetchedAt < 240000) {
+      return cached;
+    }
+  }
+
+  // 1. Zuerst direkt vom Browser über Deezer JSONP (umgeht Render AWS Rate-Limits & funktioniert für alle 83 Songs!)
+  let data = await fetchDeezerPreviewJsonp(song);
+
+  // 2. Fallback: Server-API (Deezer + iTunes DE)
+  if (!data || !data.preview_url) {
+    try {
+      const srv = await api(`/api/songs/${song.id}/preview${forceRefresh ? "?refresh=1" : ""}`);
+      if (srv && (srv.preview_url || srv.fallback_preview_url)) {
+        data = srv;
+      }
+    } catch {}
+  }
+
+  const finalData = data || { preview_url: "", fallback_preview_url: "", cover_url: song.thumbnail || "" };
+  finalData._fetchedAt = Date.now();
+  if (finalData.preview_url || finalData.fallback_preview_url) {
+    previewCacheClient.set(song.id, finalData);
+  }
+  return finalData;
+}
+
 async function loadAndBindPreview(side, song, gen, fallbackOpenEmbed) {
   const boxEl = document.getElementById(`preview-box-${side}`);
   const coverEl = document.getElementById(`preview-cover-${side}`);
@@ -658,19 +847,7 @@ async function loadAndBindPreview(side, song, gen, fallbackOpenEmbed) {
   const seekEl = document.getElementById(`preview-seek-${side}`);
   if (!boxEl || !btnEl) return;
 
-  const cached = previewCacheClient.get(song.id);
-  const cacheFresh = cached && Date.now() - cached._fetchedAt < 240000; // max. 4 Min. im Client-Cache
-  let data = cacheFresh ? cached : null;
-
-  if (!data) {
-    try {
-      data = await api(`/api/songs/${song.id}/preview`);
-      data._fetchedAt = Date.now();
-      previewCacheClient.set(song.id, data);
-    } catch {
-      data = { preview_url: "", fallback_preview_url: "", cover_url: song.thumbnail || "" };
-    }
-  }
+  let data = await resolveSongPreviewData(song, false);
 
   if (gen !== duelRenderGen) return;
 
@@ -710,7 +887,7 @@ async function loadAndBindPreview(side, song, gen, fallbackOpenEmbed) {
       await audio.play();
       return;
     } catch {
-      // 1. Automatisch auf iTunes-Backup-URL wechseln
+      // 1. Automatisch auf Backup-URL wechseln
       if (!triedFallback && data.fallback_preview_url && audio.src !== data.fallback_preview_url) {
         triedFallback = true;
         audio.src = data.fallback_preview_url;
@@ -720,14 +897,12 @@ async function loadAndBindPreview(side, song, gen, fallbackOpenEmbed) {
           return;
         } catch {}
       }
-      // 2. Frische Signatur-URL vom Server holen (falls Deezer-Token abgelaufen war)
+      // 2. Frische URL (JSONP + Server-Refresh) holen
       if (!triedRefresh) {
         triedRefresh = true;
         try {
-          const fresh = await api(`/api/songs/${song.id}/preview?refresh=1`);
-          fresh._fetchedAt = Date.now();
-          previewCacheClient.set(song.id, fresh);
-          const nextUrl = fresh.fallback_preview_url || fresh.preview_url;
+          const fresh = await resolveSongPreviewData(song, true);
+          const nextUrl = fresh.preview_url || fresh.fallback_preview_url;
           if (nextUrl) {
             audio.src = nextUrl;
             audio.load();
@@ -868,6 +1043,7 @@ function renderBracket() {
   }
 
   let picksSource = state.picks;
+  let slotsSource = getMySlots();
   let consensusLookup = null;
   let editable = Boolean(state.participant && t.status === "open");
 
@@ -875,6 +1051,7 @@ function renderBracket() {
     heading.textContent = "🌳 Community-Konsens-Turnierbaum";
     sub.textContent = `Basierend auf allen ${state.results.completed_participants} abgeschlossenen Turnierbäumen.`;
     picksSource = state.results.consensus_picks || {};
+    slotsSource = t.slots;
     consensusLookup = {};
     for (const rnd of state.results.consensus_bracket) {
       for (const match of rnd.matches) {
@@ -886,8 +1063,9 @@ function renderBracket() {
     continueBtn.classList.add("hidden");
   } else if (state.bracketMode === "participant" && state.inspectParticipant) {
     heading.textContent = `🌳 Turnierbaum von ${state.inspectParticipant.username}`;
-    sub.textContent = "Schreibgeschützte Ansicht dieses Teilnehmers.";
+    sub.textContent = "Schreibgeschützte Ansicht dieses persönlichen Turnierbaums.";
     picksSource = state.inspectParticipant.picks || {};
+    slotsSource = state.inspectParticipant.slots || t.slots;
     editable = false;
     backMineBtn.classList.remove("hidden");
     continueBtn.classList.add("hidden");
@@ -920,7 +1098,7 @@ function renderBracket() {
     const qRound = t.rounds[0];
     const cards = [];
     for (let m = 0; m < qRound.match_count; m++) {
-      const [a, b] = getMatchCompetitors(picksSource, 0, m);
+      const [a, b] = getMatchCompetitors(picksSource, 0, m, slotsSource);
       if (!a || !b) continue;
       const key = `r0-m${m}`;
       const winnerId = picksSource[key];
@@ -978,20 +1156,40 @@ function renderBracket() {
       html += `<div class="bracket-matches">`;
       for (let m = startM; m < endM; m++) {
         const key = `r${round.round_idx}-m${m}`;
-        const [a, b] = getMatchCompetitors(picksSource, round.round_idx, m);
-        const winnerId = picksSource[key];
+        const [a, b] = getMatchCompetitors(picksSource, round.round_idx, m, slotsSource);
+        const pickedVal = key in picksSource ? Number(picksSource[key]) : null;
+        const isSkippedMatch = pickedVal === SKIP_PICK;
+        const autoWinnerId =
+          !isSkippedMatch && (a === "SKIP" || b === "SKIP")
+            ? isRealSong(a)
+              ? a.id
+              : isRealSong(b)
+              ? b.id
+              : null
+            : pickedVal;
         const cMatch = consensusLookup ? consensusLookup[key] : null;
         const isActive =
           editable && state.currentMatch && state.currentMatch.matchId === key;
 
         const renderSlot = (song, votes) => {
+          if (song === "SKIP") {
+            return `<div class="b-slot empty"><span class="b-slot-name">Freilos (Skip)</span><span class="b-slot-meta">⏭️</span></div>`;
+          }
           if (!song) {
             return `<div class="b-slot empty"><span class="b-slot-name">Offen...</span></div>`;
           }
-          const cls =
-            winnerId != null ? (winnerId === song.id ? "winner" : "loser") : "";
-          const meta =
-            votes != null ? `${votes}` : `#${song.seed}`;
+          const cls = isSkippedMatch
+            ? "skipped"
+            : autoWinnerId != null && autoWinnerId > 0
+            ? autoWinnerId === song.id
+              ? "winner"
+              : "loser"
+            : "";
+          const meta = isSkippedMatch
+            ? "⏭️"
+            : votes != null
+            ? `${votes}`
+            : `🔥${song.play_count}`;
           return `
             <div class="b-slot ${cls}" title="${esc(songDisplayLabel(song))}">
               <span class="b-slot-name">${esc(song.title)}</span>
@@ -1018,8 +1216,8 @@ function renderBracket() {
         const r = Number(el.dataset.r);
         const m = Number(el.dataset.m);
         const [a, b] = getMatchCompetitors(state.picks, r, m);
-        if (!a || !b) {
-          toast("Wähle zuerst die vorherigen Runden für dieses Duell.", "info");
+        if (!isRealSong(a) || !isRealSong(b)) {
+          toast("Dieses Duell ist ein Freilos oder hat noch offene Vorgänger.", "info");
           return;
         }
         state.currentMatch = { r, m, matchId: `r${r}-m${m}`, songA: a, songB: b };
@@ -1254,7 +1452,7 @@ function renderResultsAnalytics(res) {
       <div class="award-card accent-gold">
         <div class="award-kicker">🤝 Mainstream-König</div>
         <div class="award-main">${esc(mv.username)}</div>
-        <div class="award-sub"><strong>${mv.agreement_pct}%</strong> Übereinstimmung mit der Server-Mehrheit (${mv.matching_picks}/${mv.total_matches} Duelle)</div>
+        <div class="award-sub"><strong>${mv.agreement_pct}%</strong> Geschmacks-Übereinstimmung mit dem Server-Ergebnis</div>
       </div>
     `);
   }
@@ -1274,7 +1472,7 @@ function renderResultsAnalytics(res) {
       <div class="award-card accent-green">
         <div class="award-kicker">💞 Musik-Seelenverwandte</div>
         <div class="award-main">${esc(sm.user_a)} & ${esc(sm.user_b)}</div>
-        <div class="award-sub">Stimmen in <strong>${sm.similarity_pct}%</strong> aller Duelle identisch ab (${sm.same_picks}/${sm.total_matches})!</div>
+        <div class="award-sub"><strong>${sm.similarity_pct}%</strong> Geschmacks-Ähnlichkeit über alle Songs!</div>
       </div>
     `);
   }
@@ -1284,7 +1482,7 @@ function renderResultsAnalytics(res) {
       <div class="award-card accent-red">
         <div class="award-kicker">⚔️ Größte Musik-Rivalen</div>
         <div class="award-main">${esc(rv.user_a)} vs. ${esc(rv.user_b)}</div>
-        <div class="award-sub">Nur <strong>${rv.similarity_pct}%</strong> gemeinsame Entscheidungen (${rv.same_picks}/${rv.total_matches})!</div>
+        <div class="award-sub">Nur <strong>${rv.similarity_pct}%</strong> Geschmacks-Ähnlichkeit — komplett gegensätzliche Favoriten!</div>
       </div>
     `);
   }
@@ -1353,7 +1551,7 @@ function renderResultsAnalytics(res) {
       <div class="bar-item">
         <div class="bar-item-head">
           <span><strong>${esc(v.username)}</strong></span>
-          <span>${v.agreement_pct}% (${v.matching_picks}/${v.total_matches})</span>
+          <span>${v.agreement_pct}%</span>
         </div>
         <div class="bar-track"><div class="bar-fill green" style="width:${v.agreement_pct}%"></div></div>
       </div>
@@ -1431,6 +1629,8 @@ async function loadAdminOverview() {
   document.getElementById("cfg-status").value = data.settings.status || "open";
   document.getElementById("cfg-reveal").value = data.settings.reveal_results || "1";
   document.getElementById("cfg-scoring").value = data.settings.scoring_mode || "gentle";
+  const drawSel = document.getElementById("cfg-draw-mode");
+  if (drawSel) drawSel.value = data.settings.draw_mode || "random";
 
   const botConfigured = state.tournament?.discord_bot_configured;
   const dbLabel = data.db_backend ? ` · Datenbank: <strong>${esc(data.db_backend)}</strong>` : "";
@@ -1536,6 +1736,10 @@ function bindEvents() {
   document.getElementById("btn-switch-user").addEventListener("click", clearActiveParticipant);
   document.getElementById("btn-go-admin-empty").addEventListener("click", () => switchView("admin"));
   document.getElementById("btn-undo").addEventListener("click", undoLastPick);
+  document.getElementById("btn-skip-match")?.addEventListener("click", () => {
+    toast("⏭️ Übersprungen — beide 0 Punkte, nächster Gegner erhält ein Freilos!", "info");
+    pickWinner(SKIP_PICK);
+  });
 
   // Globaler Lautstärkeregler (0–100 %, gemerkt in localStorage)
   const volSlider = document.getElementById("volume-slider");
@@ -1631,9 +1835,9 @@ function bindEvents() {
         toast(res.message, "error");
         return;
       }
-      setActiveParticipant(res.participant);
+      setActiveParticipant(res.participant, res.slots || null);
       state.currentMatch = findNextUnpickedMatch();
-      toast(`Willkommen, ${res.participant.username}! Viel Spaß beim KO-Turnier!`, "success");
+      toast(`Willkommen, ${res.participant.username}! Dein persönlicher Zufalls-Baum ist bereit!`, "success");
       renderArena();
     } catch (err) {
       toast(err.message, "error");
@@ -1698,6 +1902,7 @@ function bindEvents() {
           status: document.getElementById("cfg-status").value,
           reveal_results: document.getElementById("cfg-reveal").value,
           scoring_mode: document.getElementById("cfg-scoring").value,
+          draw_mode: document.getElementById("cfg-draw-mode")?.value || "random",
         }),
       });
       toast("Einstellungen gespeichert!", "success");
@@ -1756,6 +1961,8 @@ function bindEvents() {
           songs,
           scan_info: parsed.scan_info || `JSON-Upload (${file.name})`,
           reset_participants: true,
+          draw_mode: parsed.draw_mode || null,
+          bracket_draw_seed: parsed.bracket_draw_seed || null,
         }),
       });
       clearActiveParticipant();
@@ -1764,6 +1971,24 @@ function bindEvents() {
       toast(`⬆️ ${res.bracket_size} Songs erfolgreich hochgeladen!`, "success");
     } catch (err) {
       toast(`Upload fehlgeschlagen: ${err.message}`, "error");
+    }
+  });
+
+  // Turnierbaum neu zufällig auslosen (Quali bleibt unverändert)
+  document.getElementById("btn-reshuffle")?.addEventListener("click", async () => {
+    if (!confirm("Turnierbaum neu zufällig auslosen? (Bestehende Stimmen werden zurückgesetzt, Quali bleibt gleich)")) return;
+    try {
+      await api("/api/admin/reshuffle", {
+        method: "POST",
+        headers: { "X-Admin-Password": state.adminPassword },
+        body: JSON.stringify({ reset_participants: true }),
+      });
+      clearActiveParticipant();
+      await loadTournament();
+      await loadAdminOverview();
+      toast("🎲 Turnierbaum wurde neu ausgelost!", "success");
+    } catch (err) {
+      toast(err.message, "error");
     }
   });
 

@@ -20,10 +20,13 @@ from demo_songs import get_demo_songs
 from scoring import (
     DEFAULT_SCORING_MODE,
     SCORING_MODES,
+    SKIP_PICK,
+    analyze_participant_picks,
     evaluate_tournament,
     format_results_markdown,
     get_round_name,
     get_round_points,
+    get_skip_allowed_round,
     normalize_scoring_mode,
     validate_and_clean_picks,
 )
@@ -49,6 +52,11 @@ class AdminSettingsRequest(BaseModel):
     status: str | None = None  # 'open' | 'closed'
     reveal_results: str | None = None  # '0' | '1' | '2'
     scoring_mode: str | None = None  # 'gentle' | 'balanced10' | 'linear' | 'exponential'
+    draw_mode: str | None = None  # 'random' | 'seeded'
+
+
+class AdminReshuffleRequest(BaseModel):
+    reset_participants: bool = True
 
 
 class AdminManualImportRequest(BaseModel):
@@ -72,6 +80,8 @@ class AdminJsonImportRequest(BaseModel):
     songs: list[dict[str, Any]]
     scan_info: str = ""
     reset_participants: bool = True
+    draw_mode: str | None = None
+    bracket_draw_seed: str | None = None
 
 
 def create_app(db_path: str | None = None, database_url: str | None = None) -> FastAPI:
@@ -149,7 +159,7 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
                 if query:
                     resp = client.get(
                         "https://itunes.apple.com/search",
-                        params={"term": query, "media": "music", "limit": 5},
+                        params={"term": query, "media": "music", "country": "DE", "limit": 5},
                     )
                     if resp.status_code == 200:
                         for item in resp.json().get("results") or []:
@@ -173,7 +183,9 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             "fallback_preview_url": fallback,
             "cover_url": cover_url,
         }
-        preview_cache[cache_key] = (now, result)
+        # Nur erfolgreiche Treffer cachen (niemals temporäre Rate-Limits / leere Ergebnisse cachen!)
+        if primary:
+            preview_cache[cache_key] = (now, result)
         return result
 
     def verify_admin(x_admin_password: str | None) -> None:
@@ -230,6 +242,9 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             "status": cfg.get("status", "open"),
             "reveal_results": cfg.get("reveal_results", "1"),
             "scoring_mode": scoring_mode,
+            "draw_mode": cfg.get("draw_mode", "random"),
+            "bracket_draw_seed": cfg.get("bracket_draw_seed", "2026"),
+            "skip_allowed_round": get_skip_allowed_round(bracket_size),
             "last_scan_info": cfg.get("last_scan_info", ""),
             "bracket_size": bracket_size,
             "real_song_count": real_song_count,
@@ -283,6 +298,7 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
         return {
             "status": "created" if is_new else "resumed",
             "participant": participant,
+            "slots": db.get_slots_for_participant(participant["id"]),
         }
 
     @app.get("/api/participants/{participant_id}")
@@ -290,6 +306,7 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
         participant = db.get_participant(participant_id)
         if not participant:
             raise HTTPException(status_code=404, detail="Teilnehmer nicht gefunden.")
+        participant["slots"] = db.get_slots_for_participant(participant_id)
         return participant
 
     @app.put("/api/participants/{participant_id}/picks")
@@ -300,11 +317,13 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
                 status_code=403, detail="Das Turnier ist geschlossen — Änderungen nicht mehr möglich."
             )
 
-        slots = db.get_seeded_bracket_slots()
+        slots = db.get_slots_for_participant(participant_id)
         if len(slots) < 2:
             raise HTTPException(status_code=400, detail="Es sind noch keine Turnier-Songs geladen.")
 
-        clean_picks, winner_song_id, is_completed = validate_and_clean_picks(slots, payload.picks)
+        clean_picks, winner_song_id, is_completed, playable_matches = analyze_participant_picks(
+            slots, payload.picks
+        )
         try:
             updated = db.save_participant_picks(
                 participant_id=participant_id,
@@ -318,11 +337,10 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-        real_song_count = sum(1 for s in slots if s is not None)
         return {
             "participant": updated,
             "valid_picks_count": len(clean_picks),
-            "total_matches": max(0, real_song_count - 1),
+            "total_matches": playable_matches,
             "is_completed": is_completed,
         }
 
@@ -361,7 +379,12 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             }
 
         scoring_mode = normalize_scoring_mode(cfg.get("scoring_mode", DEFAULT_SCORING_MODE))
-        results = evaluate_tournament(slots, participants, scoring_mode=scoring_mode)
+        results = evaluate_tournament(
+            slots,
+            participants,
+            scoring_mode=scoring_mode,
+            slots_provider=db.get_slots_for_participant,
+        )
         results["locked"] = False
         results["discord_markdown"] = format_results_markdown(
             cfg.get("tournament_title", settings.tournament_title), results
@@ -393,6 +416,8 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
         return {
             "tournament_title": cfg.get("tournament_title", settings.tournament_title),
             "scan_info": cfg.get("last_scan_info", ""),
+            "draw_mode": cfg.get("draw_mode", "random"),
+            "bracket_draw_seed": cfg.get("bracket_draw_seed", "2026"),
             "songs": songs,
         }
 
@@ -429,6 +454,10 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             reset_participants=payload.reset_participants,
             exact_count=True,
         )
+        if payload.draw_mode in ("random", "seeded"):
+            db.set_setting("draw_mode", payload.draw_mode)
+        if payload.bracket_draw_seed:
+            db.set_setting("bracket_draw_seed", str(payload.bracket_draw_seed))
         return summary
 
     @app.put("/api/admin/settings")
@@ -445,7 +474,18 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             db.set_setting("reveal_results", payload.reveal_results)
         if payload.scoring_mode in SCORING_MODES:
             db.set_setting("scoring_mode", payload.scoring_mode)
+        if payload.draw_mode in ("random", "seeded"):
+            db.set_setting("draw_mode", payload.draw_mode)
         return {"settings": db.get_settings()}
+
+    @app.post("/api/admin/reshuffle")
+    def admin_reshuffle(
+        payload: AdminReshuffleRequest,
+        x_admin_password: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        verify_admin(x_admin_password)
+        new_seed = db.reshuffle_bracket(reset_participants=payload.reset_participants)
+        return {"bracket_draw_seed": new_seed, "reset_participants": payload.reset_participants}
 
     @app.post("/api/admin/load-demo")
     def admin_load_demo(

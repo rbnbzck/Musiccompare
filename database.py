@@ -7,6 +7,7 @@ PostgreSQL (z. B. kostenloses Neon.tech) genutzt — ansonsten lokal SQLite (WAL
 from __future__ import annotations
 
 import json
+import random
 import secrets
 import sqlite3
 from contextlib import contextmanager
@@ -180,6 +181,8 @@ class Database:
                 "status": "open",
                 "reveal_results": "1",
                 "scoring_mode": "gentle",
+                "draw_mode": "random",
+                "bracket_draw_seed": "2026",
                 "last_scan_info": "",
             }
             for k, v in defaults.items():
@@ -361,9 +364,27 @@ class Database:
             db.execute(f"UPDATE songs SET {set_clause} WHERE id = ?", values)
             return db.fetchone("SELECT * FROM songs WHERE id = ?", (song_id,))
 
-    def get_seeded_bracket_slots(self) -> list[dict[str, Any] | None]:
-        """Gibt die Songs in der exakten Turnierbaum-Reihenfolge (Slot 0..P-1) zurück.
-        Bei Nicht-Zweierpotenzen (z. B. 83 Songs in 128er-Baum) sind Freilos-Slots None.
+    def reshuffle_bracket(self, reset_participants: bool = True) -> str:
+        """Erzeugt einen neuen zufälligen Auslosungs-Seed für die Runde der 64 (Quali bleibt unverändert)."""
+        new_seed = str(secrets.randbelow(900_000_000) + 100_000_000)
+        self.set_setting("draw_mode", "random")
+        self.set_setting("bracket_draw_seed", new_seed)
+        if reset_participants:
+            self.reset_participants()
+        return new_seed
+
+    def get_seeded_bracket_slots(
+        self, participant_id: str | None = None
+    ) -> list[dict[str, Any] | None]:
+        """Gibt die Songs in der Turnierbaum-Reihenfolge (Slot 0..P-1) zurück.
+
+        Bei draw_mode == 'random' (Standard):
+        - Jedes Mitglied (participant_id) bekommt seine EIGENE zufällige Auslosung der 64 Plätze
+          in der Runde der 64 (deterministisch aus bracket_draw_seed + participant_id, sodass
+          beim Weiter-Spielen immer exakt derselbe persönliche Baum geladen wird).
+        - Bei Play-In/Quali (z. B. 83 Songs): Die 19 Quali-Paarungen (#46 vs #83 .. #64 vs #65)
+          bleiben für alle exakt unverändert!
+        Bei draw_mode == 'seeded': Klassisches Seeding (#1 vs #64, #2 vs #63 ...).
         """
         songs = self.get_songs()
         if len(songs) < 2:
@@ -371,7 +392,39 @@ class Database:
         size = self.get_bracket_size(len(songs))
         by_seed = {s["seed"]: s for s in songs[:size]}
         order = generate_bracket_seed_order(size)
-        return [by_seed.get(seed) for seed in order]
+        base_slots: list[dict[str, Any] | None] = [by_seed.get(seed) for seed in order]
+
+        cfg = self.get_settings()
+        draw_mode = cfg.get("draw_mode", "random")
+        if draw_mode != "random":
+            return base_slots
+
+        # Ohne participant_id (z. B. Community-Konsens-Baum): klassische Setzliste als neutrale Referenz
+        if not participant_id:
+            return base_slots
+
+        draw_seed = cfg.get("bracket_draw_seed", "2026")
+        rng = random.Random(f"{draw_seed}:{participant_id}")
+        has_play_in = len(songs) < size
+
+        if has_play_in:
+            # 64 Runde-0-Paare (45 Freilose + 19 feste Quali-Duelle) als Blöcke pro Mitglied mischen:
+            # -> Qualirunde bleibt für alle gleich, aber jeder bekommt seinen eigenen Random-R64-Baum!
+            pairs = [(base_slots[2 * i], base_slots[2 * i + 1]) for i in range(size // 2)]
+            rng.shuffle(pairs)
+            shuffled: list[dict[str, Any] | None] = []
+            for a, b in pairs:
+                shuffled.append(a)
+                shuffled.append(b)
+            return shuffled
+
+        # Ohne Qualirunde: alle Songs für dieses Mitglied zufällig mischen
+        shuffled_all = list(base_slots)
+        rng.shuffle(shuffled_all)
+        return shuffled_all
+
+    def get_slots_for_participant(self, participant_id: str) -> list[dict[str, Any] | None]:
+        return self.get_seeded_bracket_slots(participant_id=participant_id)
 
     # --- Participants ---
     def create_or_get_participant(
