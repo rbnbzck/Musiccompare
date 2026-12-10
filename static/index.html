@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Boon Song des Jahres</title>
-  <link rel="stylesheet" href="/static/styles.css?v=16" />
+  <link rel="icon" type="image/jpeg" href="/static/logo.jpg" />
+  <link rel="stylesheet" href="/static/styles.css?v=17" />
 </head>
 <body>
   <div class="bg-glow bg-glow-1"></div>
@@ -13,7 +14,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand" id="brand-home" role="button" tabindex="0">
-        <span class="brand-icon">🎵</span>
+        <img src="/static/logo.jpg" alt="Boon Song des Jahres Logo" class="brand-logo" />
         <div>
           <div class="brand-title" id="nav-title">Boon Song des Jahres</div>
           <div class="brand-sub" id="nav-subtitle">Top 64 KO-System</div>
@@ -56,6 +57,7 @@
 
       <!-- Join / Login Karte -->
       <div id="join-card" class="card center-card hidden">
+        <img src="/static/logo.jpg" alt="Boon Song des Jahres" class="hero-logo" />
         <div class="status-row">
           <span class="badge badge-blurple" id="join-badge-size">Top 64</span>
           <span class="badge badge-pink" id="join-badge-participants">0 fertige Teilnehmer</span>
@@ -297,7 +299,7 @@
               <label class="field">
                 <span>Turnierbaum-Auslosung</span>
                 <select id="cfg-draw-mode" class="input">
-                  <option value="random">🎲 Eigener Zufalls-Baum pro Mitglied (Quali gleich)</option>
+                  <option value="random">🎲 Eigener Zufalls-Baum pro Mitglied (inkl. Quali)</option>
                   <option value="seeded">📊 Klassisches Seeding (#1 vs #64)</option>
                 </select>
               </label>
@@ -406,7 +408,7 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=16"></script>
+  <script src="/static/app.js?v=17"></script>
   <script src="https://open.spotify.com/embed/iframe-api/v1" async></script>
 </body>
 </html>

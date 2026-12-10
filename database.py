@@ -408,9 +408,24 @@ class Database:
         has_play_in = len(songs) < size
 
         if has_play_in:
-            # 64 Runde-0-Paare (45 Freilose + 19 feste Quali-Duelle) als Blöcke pro Mitglied mischen:
-            # -> Qualirunde bleibt für alle gleich, aber jeder bekommt seinen eigenen Random-R64-Baum!
-            pairs = [(base_slots[2 * i], base_slots[2 * i + 1]) for i in range(size // 2)]
+            # Top N (z. B. 45) bekommen Freilos, die übrigen (z. B. 38 Songs = #46..#83) spielen die Quali.
+            # Sowohl die 19 Quali-Paarungen als auch alle 64 R64-Plätze werden pro Mitglied zufällig gelost!
+            bye_count = size - len(songs)
+            bye_songs = [s for s in songs[:size] if s["seed"] <= bye_count]
+            quali_songs = [s for s in songs[:size] if s["seed"] > bye_count]
+
+            rng.shuffle(quali_songs)
+            quali_pairs: list[tuple[dict[str, Any] | None, dict[str, Any] | None]] = [
+                (quali_songs[2 * i], quali_songs[2 * i + 1])
+                for i in range(len(quali_songs) // 2)
+            ]
+            # Sicherheits-Fallback, falls eine ungerade Anzahl Quali-Songs übrig wäre
+            if len(quali_songs) % 2 == 1:
+                quali_pairs.append((quali_songs[-1], None))
+
+            pairs: list[tuple[dict[str, Any] | None, dict[str, Any] | None]] = [
+                (s, None) for s in bye_songs
+            ] + quali_pairs
             rng.shuffle(pairs)
             shuffled: list[dict[str, Any] | None] = []
             for a, b in pairs:
