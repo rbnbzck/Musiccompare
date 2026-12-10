@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 import time
+import unicodedata
 from typing import Any
 
 import httpx
@@ -78,14 +79,45 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
     db = Database(db_path=db_path, database_url=database_url)
     preview_cache: dict[str, tuple[float, dict[str, str]]] = {}
 
-    def _lookup_audio_preview(song: dict[str, Any]) -> dict[str, str]:
+    def _norm_words(text: str) -> set[str]:
+        cleaned = unicodedata.normalize("NFKD", text or "")
+        cleaned = "".join(ch for ch in cleaned if not unicodedata.combining(ch))
+        cleaned = re.sub(r"[\(\[][^)\]]*[\)\]]", " ", cleaned)
+        cleaned = re.sub(r"[^a-z0-9]+", " ", cleaned.lower()).strip()
+        return {w for w in cleaned.split() if len(w) >= 2}
+
+    def _preview_matches(
+        song_artist: str, song_title: str, cand_artist: str, cand_title: str
+    ) -> bool:
+        """Verhindert Verwechslungen wie 'Watershed - Indigo Girl' vs. 'Indigo Girls - Watershed'."""
+        sa_words = _norm_words(song_artist)
+        st_words = _norm_words(song_title)
+        ca_words = _norm_words(cand_artist)
+        ct_words = _norm_words(cand_title)
+
+        if st_words:
+            title_overlap = len(st_words & ct_words) / len(st_words)
+            if title_overlap < 0.5:
+                return False
+        if sa_words:
+            artist_overlap = len(sa_words & ca_words) / len(sa_words)
+            if artist_overlap < 0.5:
+                return False
+        return True
+
+    def _lookup_audio_preview(song: dict[str, Any], force_refresh: bool = False) -> dict[str, str]:
         cache_key = f"{song.get('id')}:{song.get('artist')}:{song.get('title')}:{song.get('url')}"
         now = time.time()
         cached = preview_cache.get(cache_key)
-        if cached and (now - cached[0]) < 1200:  # 20 Min. Cache (Deezer-Preview-Links laufen nach ~1h ab)
+        # Max. 5 Min. Cache, da Deezer-Preview-Signaturen (hdnea) nach ~15 Min. ablaufen
+        if not force_refresh and cached and (now - cached[0]) < 300:
             return cached[1]
 
-        result = {"preview_url": "", "cover_url": song.get("thumbnail") or ""}
+        song_artist = (song.get("artist") or "").strip()
+        song_title = (song.get("title") or "").strip()
+        deezer_url = ""
+        itunes_url = ""
+        cover_url = song.get("thumbnail") or ""
         try:
             with httpx.Client(timeout=6.0) as client:
                 # 1. Direkt per Deezer-Track-ID, falls URL von Deezer stammt
@@ -95,39 +127,52 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
                     if resp.status_code == 200:
                         data = resp.json()
                         if data.get("preview"):
-                            result["preview_url"] = data["preview"]
-                            result["cover_url"] = (
-                                (data.get("album") or {}).get("cover_medium") or result["cover_url"]
-                            )
+                            deezer_url = data["preview"]
+                            cover_url = (data.get("album") or {}).get("cover_medium") or cover_url
 
-                # 2. Suche über Deezer Public API (Artist + Titel)
-                query = f"{song.get('artist', '')} {song.get('title', '')}".strip()
-                if not result["preview_url"] and query:
-                    resp = client.get("https://api.deezer.com/search", params={"q": query, "limit": 1})
+                # 2. Suche über Deezer Public API (mit Artist+Titel-Prüfung gegen Verwechslungen)
+                query = f"{song_artist} {song_title}".strip()
+                if not deezer_url and query:
+                    resp = client.get("https://api.deezer.com/search", params={"q": query, "limit": 5})
                     if resp.status_code == 200:
-                        items = resp.json().get("data") or []
-                        if items and items[0].get("preview"):
-                            result["preview_url"] = items[0]["preview"]
-                            result["cover_url"] = (
-                                (items[0].get("album") or {}).get("cover_medium") or result["cover_url"]
-                            )
+                        for item in resp.json().get("data") or []:
+                            if not item.get("preview"):
+                                continue
+                            cand_artist = (item.get("artist") or {}).get("name") or ""
+                            cand_title = item.get("title") or ""
+                            if _preview_matches(song_artist, song_title, cand_artist, cand_title):
+                                deezer_url = item["preview"]
+                                cover_url = (item.get("album") or {}).get("cover_medium") or cover_url
+                                break
 
-                # 3. Fallback: iTunes Public Search API (ebenfalls 30s Preview ohne API-Key)
-                if not result["preview_url"] and query:
+                # 3. Zusätzlich iTunes Public Search API (läuft nie ab -> Backup, ebenfalls mit strenger Prüfung!)
+                if query:
                     resp = client.get(
                         "https://itunes.apple.com/search",
-                        params={"term": query, "media": "music", "limit": 1},
+                        params={"term": query, "media": "music", "limit": 5},
                     )
                     if resp.status_code == 200:
-                        items = resp.json().get("results") or []
-                        if items and items[0].get("previewUrl"):
-                            result["preview_url"] = items[0]["previewUrl"]
-                            art = items[0].get("artworkUrl100") or ""
-                            if art:
-                                result["cover_url"] = art.replace("100x100bb", "300x300bb")
+                        for item in resp.json().get("results") or []:
+                            if not item.get("previewUrl"):
+                                continue
+                            cand_artist = item.get("artistName") or ""
+                            cand_title = item.get("trackName") or ""
+                            if _preview_matches(song_artist, song_title, cand_artist, cand_title):
+                                itunes_url = item["previewUrl"]
+                                art = item.get("artworkUrl100") or ""
+                                if art and not cover_url:
+                                    cover_url = art.replace("100x100bb", "300x300bb")
+                                break
         except Exception:
             pass
 
+        primary = deezer_url or itunes_url
+        fallback = itunes_url if (deezer_url and itunes_url) else ""
+        result = {
+            "preview_url": primary,
+            "fallback_preview_url": fallback,
+            "cover_url": cover_url,
+        }
         preview_cache[cache_key] = (now, result)
         return result
 
@@ -201,12 +246,12 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
         }
 
     @app.get("/api/songs/{song_id}/preview")
-    def get_song_preview(song_id: int) -> dict[str, str]:
+    def get_song_preview(song_id: int, refresh: bool = False) -> dict[str, str]:
         songs = db.get_songs()
         song = next((s for s in songs if s["id"] == song_id), None)
         if not song:
             raise HTTPException(status_code=404, detail="Song nicht gefunden.")
-        return _lookup_audio_preview(song)
+        return _lookup_audio_preview(song, force_refresh=refresh)
 
     @app.post("/api/participants")
     def join_or_resume_participant(payload: JoinRequest) -> dict[str, Any]:

@@ -658,13 +658,17 @@ async function loadAndBindPreview(side, song, gen, fallbackOpenEmbed) {
   const seekEl = document.getElementById(`preview-seek-${side}`);
   if (!boxEl || !btnEl) return;
 
-  let data = previewCacheClient.get(song.id);
+  const cached = previewCacheClient.get(song.id);
+  const cacheFresh = cached && Date.now() - cached._fetchedAt < 240000; // max. 4 Min. im Client-Cache
+  let data = cacheFresh ? cached : null;
+
   if (!data) {
     try {
       data = await api(`/api/songs/${song.id}/preview`);
+      data._fetchedAt = Date.now();
       previewCacheClient.set(song.id, data);
     } catch {
-      data = { preview_url: "", cover_url: song.thumbnail || "" };
+      data = { preview_url: "", fallback_preview_url: "", cover_url: song.thumbnail || "" };
     }
   }
 
@@ -679,15 +683,16 @@ async function loadAndBindPreview(side, song, gen, fallbackOpenEmbed) {
     coverEl.replaceWith(img);
   }
 
-  if (!data.preview_url) {
+  if (!data.preview_url && !data.fallback_preview_url) {
     boxEl.classList.add("hidden");
     fallbackOpenEmbed();
     return;
   }
 
-  const audio = new Audio(data.preview_url);
+  const audio = new Audio();
+  audio.src = data.preview_url || data.fallback_preview_url;
   audio.volume = state.volume;
-  audio.preload = "metadata";
+  audio.preload = "none";
 
   previewAudios[side] = { audio, boxEl, btnEl, seekEl, timeEl };
 
@@ -695,13 +700,51 @@ async function loadAndBindPreview(side, song, gen, fallbackOpenEmbed) {
   seekEl.disabled = false;
   labelEl.textContent = "";
 
+  let triedFallback = false;
+  let triedRefresh = false;
+
+  async function tryPlayWithRecovery() {
+    pauseEverythingExcept(side, "preview");
+    audio.volume = state.volume;
+    try {
+      await audio.play();
+      return;
+    } catch {
+      // 1. Automatisch auf iTunes-Backup-URL wechseln
+      if (!triedFallback && data.fallback_preview_url && audio.src !== data.fallback_preview_url) {
+        triedFallback = true;
+        audio.src = data.fallback_preview_url;
+        audio.load();
+        try {
+          await audio.play();
+          return;
+        } catch {}
+      }
+      // 2. Frische Signatur-URL vom Server holen (falls Deezer-Token abgelaufen war)
+      if (!triedRefresh) {
+        triedRefresh = true;
+        try {
+          const fresh = await api(`/api/songs/${song.id}/preview?refresh=1`);
+          fresh._fetchedAt = Date.now();
+          previewCacheClient.set(song.id, fresh);
+          const nextUrl = fresh.fallback_preview_url || fresh.preview_url;
+          if (nextUrl) {
+            audio.src = nextUrl;
+            audio.load();
+            await audio.play();
+            return;
+          }
+        } catch {}
+      }
+      // 3. Letzter Fallback: Spotify-Player direkt aufklappen statt Fehlermeldung!
+      boxEl.classList.add("hidden");
+      fallbackOpenEmbed();
+    }
+  }
+
   btnEl.addEventListener("click", () => {
     if (audio.paused) {
-      pauseEverythingExcept(side, "preview");
-      audio.volume = state.volume;
-      audio.play().catch(() => {
-        toast("Hörprobe konnte nicht gestartet werden.", "error");
-      });
+      tryPlayWithRecovery();
     } else {
       audio.pause();
     }
