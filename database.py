@@ -179,6 +179,7 @@ class Database:
                 "tournament_title": settings.tournament_title,
                 "status": "open",
                 "reveal_results": "1",
+                "scoring_mode": "gentle",
                 "last_scan_info": "",
             }
             for k, v in defaults.items():
@@ -214,30 +215,42 @@ class Database:
             )
 
     def get_bracket_size(self, song_count: int | None = None) -> int:
-        """Gibt die gültige KO-Turniergröße (Zweierpotenz <= 64) zurück."""
+        """Gibt die benötigte Baumgröße (kleinste Zweierpotenz >= song_count, bis 128) zurück.
+        Bei z. B. 83 Songs wird 128 zurückgegeben (Top 45 Freilos + 19 Quali-Duelle -> Runde der 64).
+        """
         count = song_count if song_count is not None else len(self.get_songs())
-        for size in (64, 32, 16, 8, 4, 2):
-            if count >= size:
-                return size
-        return 0
+        if count < 2:
+            return 0
+        size = 2
+        while size < count and size < 128:
+            size *= 2
+        return size
 
     def save_scraped_and_top_songs(
         self,
         ranked_songs: list[dict[str, Any]],
-        max_songs: int = 64,
+        max_songs: int = 128,
         scan_info: str = "",
         reset_participants: bool = True,
+        exact_count: bool = False,
     ) -> dict[str, Any]:
-        """Speichert alle gescannten Songs in raw_songs und die Top N (Standard 64) in songs."""
+        """Speichert alle gescannten Songs in raw_songs und die Top-Songs in songs.
+
+        Wenn exact_count=True (z. B. beim JSON-Upload oder 83 Songs mit 19x-Tie-Inclusion),
+        werden exakt min(max_songs, len(ranked_songs)) Songs übernommen (inkl. automatischer Freilose).
+        """
         total_found = len(ranked_songs)
         target_count = min(max_songs, total_found)
-        valid_size = 0
-        for size in (64, 32, 16, 8, 4, 2):
-            if target_count >= size:
-                valid_size = size
-                break
-        if valid_size == 0:
+        if exact_count:
             valid_size = target_count
+        else:
+            valid_size = 0
+            for size in (128, 64, 32, 16, 8, 4, 2):
+                if target_count >= size:
+                    valid_size = size
+                    break
+            if valid_size == 0:
+                valid_size = target_count
 
         top_songs = ranked_songs[:valid_size]
 
@@ -348,15 +361,17 @@ class Database:
             db.execute(f"UPDATE songs SET {set_clause} WHERE id = ?", values)
             return db.fetchone("SELECT * FROM songs WHERE id = ?", (song_id,))
 
-    def get_seeded_bracket_slots(self) -> list[dict[str, Any]]:
-        """Gibt die Songs in der exakten Turnierbaum-Reihenfolge (Slot 0..N-1) zurück."""
+    def get_seeded_bracket_slots(self) -> list[dict[str, Any] | None]:
+        """Gibt die Songs in der exakten Turnierbaum-Reihenfolge (Slot 0..P-1) zurück.
+        Bei Nicht-Zweierpotenzen (z. B. 83 Songs in 128er-Baum) sind Freilos-Slots None.
+        """
         songs = self.get_songs()
-        size = self.get_bracket_size(len(songs))
-        if size < 2:
+        if len(songs) < 2:
             return []
+        size = self.get_bracket_size(len(songs))
         by_seed = {s["seed"]: s for s in songs[:size]}
         order = generate_bracket_seed_order(size)
-        return [by_seed[seed] for seed in order if seed in by_seed]
+        return [by_seed.get(seed) for seed in order]
 
     # --- Participants ---
     def create_or_get_participant(

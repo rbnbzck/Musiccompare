@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Discord Musik-KO-Turnier</title>
-  <link rel="stylesheet" href="/static/styles.css?v=5" />
+  <title>Boon Song des Jahres</title>
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
 </head>
 <body>
   <div class="bg-glow bg-glow-1"></div>
@@ -15,7 +15,7 @@
       <div class="brand" id="brand-home" role="button" tabindex="0">
         <span class="brand-icon">🎵</span>
         <div>
-          <div class="brand-title" id="nav-title">Discord Musik-KO-Turnier</div>
+          <div class="brand-title" id="nav-title">Boon Song des Jahres</div>
           <div class="brand-sub" id="nav-subtitle">Top 64 KO-System</div>
         </div>
       </div>
@@ -61,10 +61,9 @@
           <span class="badge badge-pink" id="join-badge-participants">0 fertige Teilnehmer</span>
           <span class="badge" id="join-badge-status">🟢 Offen</span>
         </div>
-        <h1 id="join-title">Discord Musik-KO-Turnier</h1>
+        <h1 id="join-title">Boon Song des Jahres</h1>
         <p class="muted" id="join-desc">
-          Tritt mit deinem eigenen 64er-KO-Baum an! Wähle in jedem Duell deinen Favoriten,
-          hör direkt per YouTube/Spotify rein und hilf mit, den ultimativen Server-Siegersong zu küren.
+          Wähle in jedem Duell deinen Favoriten, hör direkt rein und hilf mit, den ultimativen Boon Song des Jahres zu küren.
         </p>
 
         <form id="join-form" class="join-form">
@@ -105,7 +104,7 @@
               <span class="volume-pct" id="volume-pct">40%</span>
             </div>
             <button class="btn btn-secondary btn-sm" id="btn-undo" title="Letzte Wahl rückgängig (Z)">↩️ Zurück</button>
-            <button class="btn btn-secondary btn-sm" id="btn-open-bracket">🌳 Baum ansehen</button>
+            <button class="btn btn-secondary btn-sm" id="btn-open-bracket">🌳 Turnierbaum ansehen</button>
           </div>
         </div>
 
@@ -142,9 +141,17 @@
           <p class="muted" id="bracket-subheading">Klicke auf ein Duell, um direkt dorthin zu springen oder deine Wahl zu ändern.</p>
         </div>
         <div class="btn-row">
-          <button class="btn btn-secondary btn-sm hidden" id="btn-bracket-back-mine">Zurück zu meinem Baum</button>
+          <button class="btn btn-secondary btn-sm hidden" id="btn-bracket-back-mine">Zurück zu meinem Turnierbaum</button>
           <button class="btn btn-primary btn-sm" id="btn-bracket-continue">⚔️ Weiter abstimmen</button>
         </div>
+      </div>
+
+      <div class="bracket-filter-bar" id="bracket-filter-bar">
+        <button class="subtab hidden" data-bfilter="quali" id="btn-bfilter-quali">Qualifikation</button>
+        <button class="subtab active" data-bfilter="all">Hauptturnier (Alle)</button>
+        <button class="subtab" data-bfilter="top">Obere Hälfte</button>
+        <button class="subtab" data-bfilter="bottom">Untere Hälfte</button>
+        <button class="subtab" data-bfilter="finals">Ab Achtelfinale</button>
       </div>
 
       <div class="bracket-viewport card">
@@ -179,24 +186,30 @@
           <div id="ow-player" class="winner-player"></div>
           <div class="btn-row">
             <button class="btn btn-primary" id="btn-copy-discord">📋 Ergebnis für Discord kopieren</button>
-            <button class="btn btn-secondary" id="btn-view-consensus-bracket">🌳 Community-Konsens-Baum öffnen</button>
+            <button class="btn btn-spotify" id="btn-copy-spotify-top" title="Kopiert alle Spotify-Links (Platz 1 → Ende) — in Spotify Desktop einfach in einer leeren Playlist Strg+V drücken!">🎧 Spotify-Playlist kopieren (#1 → Ende)</button>
+            <button class="btn btn-secondary" id="btn-copy-spotify-countdown" title="Umgekehrte Reihenfolge: vom letzten Platz hoch bis Platz #1">🎧 Countdown (Ende → #1)</button>
+            <button class="btn btn-secondary" id="btn-view-consensus-bracket">🌳 Community-Turnierbaum öffnen</button>
           </div>
         </div>
 
         <!-- Podium Top 3 -->
         <div class="podium-grid" id="podium-grid"></div>
 
-        <!-- Sub-Tabs für Rangliste & Teilnehmer -->
+        <!-- KPI-Übersicht -->
+        <div class="kpi-strip" id="results-kpi-strip"></div>
+
+        <!-- Sub-Tabs für Rangliste, Analysen & Teilnehmer -->
         <div class="card">
           <div class="subtab-bar">
-            <button class="subtab active" data-res-tab="leaderboard">📊 Top 64 Gesamtrangliste</button>
+            <button class="subtab active" data-res-tab="leaderboard">📊 Gesamtrangliste</button>
+            <button class="subtab" data-res-tab="analytics">📈 Analysen & Highlights</button>
             <button class="subtab" data-res-tab="voters">👥 Teilnehmer & ihre Sieger (<span id="voters-count">0</span>)</button>
           </div>
 
           <div id="res-tab-leaderboard">
             <div class="table-controls">
               <input type="search" id="leaderboard-search" class="input input-sm" placeholder="Song oder Künstler suchen..." />
-              <span class="tiny muted">Punkte pro Sieg: R64=1 · R32=2 · AF=4 · VF=8 · HF=16 · Finale=32 (max. 63 Pkt./Person)</span>
+              <span class="tiny muted" id="scoring-legend">Punkte pro Sieg: R64=+1 · R32=+2 · AF=+3 · VF=+4 · HF=+5 · Finale=+6 (gesamt max. 21 Pkt./Person)</span>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -208,6 +221,7 @@
                     <th>👑 1. Plätze</th>
                     <th>Siegquote</th>
                     <th>Duell W/L</th>
+                    <th>Seed Δ</th>
                     <th>Discord Plays</th>
                     <th>Link</th>
                   </tr>
@@ -215,6 +229,10 @@
                 <tbody id="leaderboard-tbody"></tbody>
               </table>
             </div>
+          </div>
+
+          <div id="res-tab-analytics" class="hidden">
+            <div id="analytics-container" class="analytics-stack"></div>
           </div>
 
           <div id="res-tab-voters" class="hidden">
@@ -259,6 +277,15 @@
                   <option value="1">Nach eigenem Abschluss sichtbar (Empfohlen)</option>
                   <option value="2">Immer für alle sichtbar</option>
                   <option value="0">Geheim bis Turnier beendet wird</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Punktesystem (sofort umschaltbar)</span>
+                <select id="cfg-scoring" class="input">
+                  <option value="gentle">Sanft ansteigend: 1 / 3 / 6 / 10 / 15 / 21 (Empfohlen)</option>
+                  <option value="balanced10">Ausgewogene 10er-Skala: 1 / 2 / 4 / 6 / 8 / 10</option>
+                  <option value="linear">Linear: 1 Punkt pro Sieg (1 / 2 / 3 / 4 / 5 / 6)</option>
+                  <option value="exponential">Klassisch exponentiell: 1 / 3 / 7 / 15 / 31 / 63</option>
                 </select>
               </label>
               <button type="submit" class="btn btn-primary">Einstellungen speichern</button>
@@ -360,7 +387,7 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=10"></script>
   <script src="https://open.spotify.com/embed/iframe-api/v1" async></script>
 </body>
 </html>

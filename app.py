@@ -17,9 +17,13 @@ from config import settings
 from database import Database
 from demo_songs import get_demo_songs
 from scoring import (
+    DEFAULT_SCORING_MODE,
+    SCORING_MODES,
     evaluate_tournament,
     format_results_markdown,
     get_round_name,
+    get_round_points,
+    normalize_scoring_mode,
     validate_and_clean_picks,
 )
 from song_parser import parse_manual_song_list
@@ -43,6 +47,7 @@ class AdminSettingsRequest(BaseModel):
     tournament_title: str | None = None
     status: str | None = None  # 'open' | 'closed'
     reveal_results: str | None = None  # '0' | '1' | '2'
+    scoring_mode: str | None = None  # 'gentle' | 'balanced10' | 'linear' | 'exponential'
 
 
 class AdminManualImportRequest(BaseModel):
@@ -141,21 +146,37 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
         songs = db.get_songs()
         slots = db.get_seeded_bracket_slots()
         bracket_size = len(slots)
+        real_song_count = sum(1 for s in slots if s is not None)
+        has_play_in = real_song_count < bracket_size
         participants = db.list_participants()
         completed_count = sum(1 for p in participants if p["is_completed"])
 
+        scoring_mode = normalize_scoring_mode(cfg.get("scoring_mode", DEFAULT_SCORING_MODE))
         rounds_meta = []
-        if bracket_size >= 2:
+        if bracket_size >= 2 and real_song_count >= 2:
             import math
 
             total_rounds = int(math.log2(bracket_size))
             for r in range(total_rounds):
+                slot_matches = bracket_size // (2 ** (r + 1))
+                if has_play_in and r == 0:
+                    real_matches = sum(
+                        1
+                        for m in range(slot_matches)
+                        if slots[2 * m] is not None and slots[2 * m + 1] is not None
+                    )
+                    pts = 0
+                else:
+                    real_matches = slot_matches
+                    main_r = (r - 1) if has_play_in else r
+                    pts = get_round_points(scoring_mode, main_r)
                 rounds_meta.append(
                     {
                         "round_idx": r,
-                        "name": get_round_name(bracket_size, r),
-                        "match_count": bracket_size // (2 ** (r + 1)),
-                        "points_per_win": 2 ** r,
+                        "name": get_round_name(bracket_size, r, has_play_in=has_play_in),
+                        "match_count": slot_matches,
+                        "real_match_count": real_matches,
+                        "points_per_win": pts,
                     }
                 )
 
@@ -163,10 +184,13 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             "title": cfg.get("tournament_title", settings.tournament_title),
             "status": cfg.get("status", "open"),
             "reveal_results": cfg.get("reveal_results", "1"),
+            "scoring_mode": scoring_mode,
             "last_scan_info": cfg.get("last_scan_info", ""),
             "bracket_size": bracket_size,
+            "real_song_count": real_song_count,
+            "has_play_in": has_play_in,
             "total_songs_loaded": len(songs),
-            "total_matches": max(0, bracket_size - 1),
+            "total_matches": max(0, real_song_count - 1),
             "rounds": rounds_meta,
             "slots": slots,
             "songs_by_seed": songs,
@@ -249,10 +273,11 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
+        real_song_count = sum(1 for s in slots if s is not None)
         return {
             "participant": updated,
             "valid_picks_count": len(clean_picks),
-            "total_matches": len(slots) - 1,
+            "total_matches": max(0, real_song_count - 1),
             "is_completed": is_completed,
         }
 
@@ -290,7 +315,8 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
                 "completed_participants": sum(1 for p in participants if p["is_completed"]),
             }
 
-        results = evaluate_tournament(slots, participants)
+        scoring_mode = normalize_scoring_mode(cfg.get("scoring_mode", DEFAULT_SCORING_MODE))
+        results = evaluate_tournament(slots, participants, scoring_mode=scoring_mode)
         results["locked"] = False
         results["discord_markdown"] = format_results_markdown(
             cfg.get("tournament_title", settings.tournament_title), results
@@ -353,9 +379,10 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             )
         summary = db.save_scraped_and_top_songs(
             cleaned,
-            max_songs=64,
+            max_songs=128,
             scan_info=payload.scan_info or f"JSON-Upload ({len(cleaned)} Songs)",
             reset_participants=payload.reset_participants,
+            exact_count=True,
         )
         return summary
 
@@ -371,6 +398,8 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             db.set_setting("status", payload.status)
         if payload.reveal_results in ("0", "1", "2"):
             db.set_setting("reveal_results", payload.reveal_results)
+        if payload.scoring_mode in SCORING_MODES:
+            db.set_setting("scoring_mode", payload.scoring_mode)
         return {"settings": db.get_settings()}
 
     @app.post("/api/admin/load-demo")
@@ -403,9 +432,10 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
         parsed.sort(key=lambda s: -s["play_count"])
         summary = db.save_scraped_and_top_songs(
             parsed,
-            max_songs=64,
+            max_songs=128,
             scan_info=f"Manueller Import ({len(parsed)} Songs)",
             reset_participants=payload.reset_participants,
+            exact_count=True,
         )
         return summary
 

@@ -165,6 +165,11 @@ code {
   max-width: 1280px;
   margin: 0 auto;
   padding: 24px 20px 64px;
+  transition: max-width 0.18s ease;
+}
+.container.wide-view {
+  max-width: min(1760px, 100vw);
+  padding: 20px 14px 64px;
 }
 
 .view {
@@ -781,47 +786,71 @@ code {
   margin: 0;
 }
 
+.bracket-filter-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.quali-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+.quali-note {
+  margin: 0 0 12px;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
 .bracket-viewport {
-  overflow-x: auto;
-  padding: 20px;
+  overflow-x: hidden;
+  padding: 14px;
 }
 
 .bracket-tree {
-  display: flex;
-  gap: 20px;
+  display: grid;
+  grid-template-columns: repeat(var(--round-cols, 6), minmax(0, 1fr));
+  gap: 8px;
   align-items: stretch;
-  min-width: max-content;
+  width: 100%;
+  min-width: 0;
 }
 
 .bracket-round {
   display: flex;
   flex-direction: column;
-  min-width: 215px;
+  min-width: 0;
 }
 .bracket-round-title {
   text-align: center;
-  font-size: 0.82rem;
+  font-size: 0.74rem;
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   color: var(--muted);
-  padding: 6px 10px;
-  margin-bottom: 12px;
+  padding: 5px 6px;
+  margin-bottom: 8px;
   background: var(--surface-2);
   border-radius: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .bracket-matches {
   flex: 1;
   display: flex;
   flex-direction: column;
   justify-content: space-around;
-  gap: 10px;
+  gap: 6px;
 }
 
 .b-match {
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 8px;
   overflow: hidden;
   cursor: pointer;
   transition: border-color 0.15s ease, transform 0.12s ease;
@@ -839,10 +868,11 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 7px 9px;
-  font-size: 0.8rem;
+  gap: 4px;
+  padding: 5px 7px;
+  font-size: 0.75rem;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  min-width: 0;
 }
 .b-slot:last-child {
   border-bottom: none;
@@ -860,16 +890,172 @@ code {
   font-style: italic;
 }
 .b-slot-name {
+  flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 155px;
 }
 .b-slot-meta {
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   color: var(--muted);
   flex-shrink: 0;
 }
+
+/* KPI Strip & Analysen-Dashboard */
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.kpi-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  text-align: center;
+}
+.kpi-value {
+  font-size: 1.55rem;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.2;
+}
+.kpi-label {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.analytics-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.analytics-section-title {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.awards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 14px;
+}
+.award-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.award-card.accent-green { border-color: rgba(59, 165, 93, 0.45); }
+.award-card.accent-red { border-color: rgba(237, 66, 69, 0.45); }
+.award-card.accent-pink { border-color: rgba(235, 69, 158, 0.45); }
+.award-card.accent-gold { border-color: rgba(251, 191, 36, 0.45); }
+.award-card.accent-blurple { border-color: rgba(88, 101, 242, 0.5); }
+
+.award-kicker {
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.award-main {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--text);
+}
+.award-sub {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.analytics-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.analytics-panel {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+}
+
+.bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bar-item-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+.bar-track {
+  height: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--blurple), var(--pink));
+}
+.bar-fill.gold {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+.bar-fill.green {
+  background: linear-gradient(90deg, #1db954, #4ade80);
+}
+
+.duel-stat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.duel-stat-row {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.duel-stat-names {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  margin-bottom: 6px;
+}
+.split-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+}
+.split-a { background: var(--blurple); }
+.split-b { background: var(--pink); }
+
+.delta-up { color: #4ade80; font-weight: 700; }
+.delta-down { color: #f87171; font-weight: 700; }
+.delta-flat { color: var(--muted); }
 
 /* Tables & Subtabs */
 .subtab-bar {
@@ -1020,7 +1206,7 @@ code {
 }
 
 /* Responsive */
-@media (max-width: 860px) {
+@media (max-width: 920px) {
   .duel-grid {
     grid-template-columns: 1fr;
   }
@@ -1031,7 +1217,22 @@ code {
     display: none;
   }
   .podium-grid,
-  .admin-grid {
+  .admin-grid,
+  .analytics-two-col {
     grid-template-columns: 1fr;
+  }
+  .kpi-strip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .bracket-viewport {
+    overflow-x: auto;
+  }
+  .bracket-tree {
+    display: flex;
+    min-width: max-content;
+    gap: 12px;
+  }
+  .bracket-round {
+    min-width: 195px;
   }
 }

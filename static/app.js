@@ -11,6 +11,7 @@ const state = {
   history: [], // Undo-Stack von Match-IDs
   currentMatch: null, // { r, m, matchId, songA, songB }
   bracketMode: "mine", // "mine" | "consensus" | "participant"
+  bracketFilter: "all", // "all" | "top" | "bottom" | "finals"
   inspectParticipant: null,
   results: null,
   adminPassword: sessionStorage.getItem(STORAGE_ADMIN_KEY) || "",
@@ -248,7 +249,8 @@ async function api(path, options = {}) {
 
 function getSongById(id) {
   if (!state.tournament || id == null) return null;
-  return state.tournament.slots.find((s) => s.id === Number(id)) || null;
+  const list = state.tournament.songs_by_seed || state.tournament.slots || [];
+  return list.find((s) => s && s.id === Number(id)) || null;
 }
 
 function songDisplayLabel(song) {
@@ -294,14 +296,26 @@ function buildEmbedIframe(song, autoplay = false) {
   return "";
 }
 
-// --- Bracket Math (mirrors scoring.py) ---
+// --- Bracket Math (mirrors scoring.py inkl. Freilosen/Quali-Runde) ---
+function getSlotWinnerId(picks, r, m) {
+  const slots = state.tournament?.slots || [];
+  if (r === 0) {
+    const a = slots[2 * m] || null;
+    const b = slots[2 * m + 1] || null;
+    if (a && !b) return a.id; // Automatisches Freilos (Bye)
+    if (!a && b) return b.id;
+  }
+  const val = picks[`r${r}-m${m}`];
+  return val != null ? Number(val) : null;
+}
+
 function getMatchCompetitors(picks, r, m) {
   const slots = state.tournament?.slots || [];
   if (r === 0) {
     return [slots[2 * m] || null, slots[2 * m + 1] || null];
   }
-  const prevA = picks[`r${r - 1}-m${2 * m}`];
-  const prevB = picks[`r${r - 1}-m${2 * m + 1}`];
+  const prevA = getSlotWinnerId(picks, r - 1, 2 * m);
+  const prevB = getSlotWinnerId(picks, r - 1, 2 * m + 1);
   return [getSongById(prevA), getSongById(prevB)];
 }
 
@@ -313,6 +327,7 @@ function cleanPicksLocally(rawPicks) {
     for (let m = 0; m < round.match_count; m++) {
       const key = `r${round.round_idx}-m${m}`;
       const [a, b] = getMatchCompetitors(clean, round.round_idx, m);
+      // Freilose brauchen keinen Pick
       if (!a || !b) continue;
       const chosen = Number(rawPicks[key]);
       if (chosen === a.id || chosen === b.id) {
@@ -321,6 +336,27 @@ function cleanPicksLocally(rawPicks) {
     }
   }
   return clean;
+}
+
+function getRealMatchPositionInRound(roundIdx, matchIdx) {
+  const t = state.tournament;
+  if (!t) return { pos: matchIdx + 1, total: 1 };
+  const round = t.rounds[roundIdx];
+  if (!round) return { pos: matchIdx + 1, total: 1 };
+  if (!(t.has_play_in && roundIdx === 0)) {
+    return { pos: matchIdx + 1, total: round.real_match_count || round.match_count };
+  }
+  let pos = 0;
+  for (let m = 0; m < round.match_count; m++) {
+    const [a, b] = getMatchCompetitors(state.picks, 0, m);
+    if (a && b) {
+      pos += 1;
+      if (m === matchIdx) {
+        return { pos, total: round.real_match_count || pos };
+      }
+    }
+  }
+  return { pos: 1, total: round.real_match_count || 1 };
 }
 
 function findNextUnpickedMatch() {
@@ -344,7 +380,7 @@ function getWinnerSongFromPicks(picks) {
   const t = state.tournament;
   if (!t || !t.rounds.length) return null;
   const lastRound = t.rounds[t.rounds.length - 1].round_idx;
-  return getSongById(picks[`r${lastRound}-m0`]);
+  return getSongById(getSlotWinnerId(picks, lastRound, 0));
 }
 
 // --- Navigation ---
@@ -358,6 +394,7 @@ function switchView(viewName) {
   document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === viewName);
   });
+  document.querySelector("main.container")?.classList.toggle("wide-view", viewName === "bracket");
 
   if (viewName === "arena") renderArena();
   if (viewName === "bracket") renderBracket();
@@ -369,9 +406,13 @@ function switchView(viewName) {
 async function loadTournament() {
   state.tournament = await api("/api/tournament");
   document.getElementById("nav-title").textContent = state.tournament.title;
+  const songCnt = state.tournament.real_song_count || state.tournament.bracket_size;
+  const sizeLabel = state.tournament.has_play_in
+    ? `${songCnt} Songs (Quali + Top ${state.tournament.bracket_size / 2})`
+    : `Top ${songCnt} KO-System`;
   document.getElementById("nav-subtitle").textContent =
     state.tournament.bracket_size >= 2
-      ? `Top ${state.tournament.bracket_size} KO-System · ${state.tournament.completed_participants} fertige Teilnehmer`
+      ? `${sizeLabel} · ${state.tournament.completed_participants} fertige Teilnehmer`
       : "Noch keine Songs geladen";
   document.title = state.tournament.title;
 
@@ -446,8 +487,11 @@ function renderArena() {
   }
 
   if (!state.participant) {
+    const songCnt = t.real_song_count || t.bracket_size;
     document.getElementById("join-title").textContent = t.title;
-    document.getElementById("join-badge-size").textContent = `Top ${t.bracket_size} Songs`;
+    document.getElementById("join-badge-size").textContent = t.has_play_in
+      ? `${songCnt} Songs (Quali + Top ${t.bracket_size / 2})`
+      : `Top ${songCnt} Songs`;
     document.getElementById(
       "join-badge-participants"
     ).textContent = `${t.completed_participants} fertige Teilnehmer`;
@@ -481,8 +525,9 @@ function renderArena() {
   const roundMeta = t.rounds[m.r];
   const pct = Math.round((pickedCount / totalMatches) * 100);
 
+  const { pos: displayPos, total: displayTotal } = getRealMatchPositionInRound(m.r, m.m);
   document.getElementById("round-label").textContent = roundMeta.name;
-  document.getElementById("match-counter").textContent = `Duell ${m.m + 1} / ${roundMeta.match_count}`;
+  document.getElementById("match-counter").textContent = `Duell ${displayPos} / ${displayTotal}`;
   document.getElementById("progress-fill").style.width = `${pct}%`;
   document.getElementById("progress-text").textContent = `${pickedCount} / ${totalMatches} (${pct}%)`;
   document.getElementById("btn-undo").disabled = state.history.length === 0;
@@ -520,13 +565,13 @@ function renderSongCard(containerId, song, side, isPicked, gen) {
         <p class="song-artist">${esc(song.artist || "Unbekannter Künstler")}</p>
       </div>
 
-      <!-- Hörproben-Player mit echtem Lautstärkeregler -->
+      <!-- Hörproben-Player -->
       <div class="preview-player" id="preview-box-${side}">
         <div class="preview-cover" id="preview-cover-${side}">🎵</div>
-        <button type="button" class="preview-play-btn" id="preview-btn-${side}" disabled title="Hörprobe abspielen">▶</button>
+        <button type="button" class="preview-play-btn" id="preview-btn-${side}" disabled title="Song abspielen">▶</button>
         <div class="preview-track">
           <div class="preview-status">
-            <span id="preview-label-${side}">Lade Hörprobe...</span>
+            <span id="preview-label-${side}">Lade...</span>
             <span id="preview-time-${side}">0:00 / 0:30</span>
           </div>
           <input type="range" class="preview-seek" id="preview-seek-${side}" min="0" max="100" value="0" disabled />
@@ -648,7 +693,7 @@ async function loadAndBindPreview(side, song, gen, fallbackOpenEmbed) {
 
   btnEl.disabled = false;
   seekEl.disabled = false;
-  labelEl.textContent = "Hörprobe (mit Lautstärkeregler)";
+  labelEl.textContent = "";
 
   btnEl.addEventListener("click", () => {
     if (audio.paused) {
@@ -814,27 +859,33 @@ function renderBracket() {
     continueBtn.classList.remove("hidden");
   }
 
-  let html = "";
-  for (const round of t.rounds) {
-    html += `<div class="bracket-round">`;
-    html += `<div class="bracket-round-title">${esc(round.name)}</div>`;
-    html += `<div class="bracket-matches">`;
-    for (let m = 0; m < round.match_count; m++) {
-      const key = `r${round.round_idx}-m${m}`;
-      const [a, b] = getMatchCompetitors(picksSource, round.round_idx, m);
+  const qualiBtn = document.getElementById("btn-bfilter-quali");
+  if (qualiBtn) {
+    if (t.has_play_in && t.rounds.length > 1) {
+      qualiBtn.classList.remove("hidden");
+      qualiBtn.textContent = `Qualifikation (${t.rounds[0].real_match_count})`;
+    } else {
+      qualiBtn.classList.add("hidden");
+      if (state.bracketFilter === "quali") state.bracketFilter = "all";
+    }
+  }
+
+  const filter = state.bracketFilter || "all";
+
+  // Spezialansicht: Qualifikations-Duelle (nur echte Duelle, keine Freilose!)
+  if (filter === "quali" && t.has_play_in) {
+    const qRound = t.rounds[0];
+    const cards = [];
+    for (let m = 0; m < qRound.match_count; m++) {
+      const [a, b] = getMatchCompetitors(picksSource, 0, m);
+      if (!a || !b) continue;
+      const key = `r0-m${m}`;
       const winnerId = picksSource[key];
       const cMatch = consensusLookup ? consensusLookup[key] : null;
-      const isActive =
-        editable && state.currentMatch && state.currentMatch.matchId === key;
-
+      const isActive = editable && state.currentMatch && state.currentMatch.matchId === key;
       const renderSlot = (song, votes) => {
-        if (!song) {
-          return `<div class="b-slot empty"><span class="b-slot-name">Offen...</span></div>`;
-        }
-        const cls =
-          winnerId != null ? (winnerId === song.id ? "winner" : "loser") : "";
-        const meta =
-          votes != null ? `${votes} St.` : `#${song.seed}`;
+        const cls = winnerId != null ? (winnerId === song.id ? "winner" : "loser") : "";
+        const meta = votes != null ? `${votes}` : `#${song.seed}`;
         return `
           <div class="b-slot ${cls}" title="${esc(songDisplayLabel(song))}">
             <span class="b-slot-name">${esc(song.title)}</span>
@@ -842,18 +893,81 @@ function renderBracket() {
           </div>
         `;
       };
-
-      html += `
-        <div class="b-match ${isActive ? "active-target" : ""}" data-r="${round.round_idx}" data-m="${m}">
+      cards.push(`
+        <div class="b-match ${isActive ? "active-target" : ""}" data-r="0" data-m="${m}">
           ${renderSlot(a, cMatch ? cMatch.votes_a : null)}
           ${renderSlot(b, cMatch ? cMatch.votes_b : null)}
         </div>
-      `;
+      `);
     }
-    html += `</div></div>`;
-  }
+    const byeCount = t.bracket_size - (t.real_song_count || t.bracket_size);
+    container.style.display = "block";
+    container.innerHTML = `
+      <p class="quali-note">Top ${byeCount} haben ein Freilos für die Runde der ${t.bracket_size / 2}. Diese ${cards.length} Quali-Duelle entscheiden über die übrigen Plätze:</p>
+      <div class="quali-grid">${cards.join("")}</div>
+    `;
+  } else {
+    container.style.display = "";
+    // Bei Play-In-Turnieren starten die 6 Hauptrunden ab Runde 1 (Runde der 64 -> Finale),
+    // damit auf dem PC immer exakt 6 Spalten ohne Rechts-Scrollen passen!
+    let roundsToRender = t.has_play_in ? t.rounds.slice(1) : t.rounds.slice();
+    if (filter === "finals" && roundsToRender.length > 4) {
+      roundsToRender = roundsToRender.slice(roundsToRender.length - 4);
+    }
 
-  container.innerHTML = html;
+    container.style.setProperty("--round-cols", String(roundsToRender.length));
+
+    let html = "";
+    for (const round of roundsToRender) {
+      let startM = 0;
+      let endM = round.match_count;
+      if ((filter === "top" || filter === "bottom") && round.match_count >= 2) {
+        const half = Math.floor(round.match_count / 2);
+        if (filter === "top") {
+          endM = half;
+        } else {
+          startM = half;
+        }
+      }
+
+      html += `<div class="bracket-round">`;
+      html += `<div class="bracket-round-title">${esc(round.name)}</div>`;
+      html += `<div class="bracket-matches">`;
+      for (let m = startM; m < endM; m++) {
+        const key = `r${round.round_idx}-m${m}`;
+        const [a, b] = getMatchCompetitors(picksSource, round.round_idx, m);
+        const winnerId = picksSource[key];
+        const cMatch = consensusLookup ? consensusLookup[key] : null;
+        const isActive =
+          editable && state.currentMatch && state.currentMatch.matchId === key;
+
+        const renderSlot = (song, votes) => {
+          if (!song) {
+            return `<div class="b-slot empty"><span class="b-slot-name">Offen...</span></div>`;
+          }
+          const cls =
+            winnerId != null ? (winnerId === song.id ? "winner" : "loser") : "";
+          const meta =
+            votes != null ? `${votes}` : `#${song.seed}`;
+          return `
+            <div class="b-slot ${cls}" title="${esc(songDisplayLabel(song))}">
+              <span class="b-slot-name">${esc(song.title)}</span>
+              <span class="b-slot-meta">${esc(meta)}</span>
+            </div>
+          `;
+        };
+
+        html += `
+          <div class="b-match ${isActive ? "active-target" : ""}" data-r="${round.round_idx}" data-m="${m}">
+            ${renderSlot(a, cMatch ? cMatch.votes_a : null)}
+            ${renderSlot(b, cMatch ? cMatch.votes_b : null)}
+          </div>
+        `;
+      }
+      html += `</div></div>`;
+    }
+    container.innerHTML = html;
+  }
 
   if (editable) {
     container.querySelectorAll(".b-match").forEach((el) => {
@@ -945,6 +1059,11 @@ function renderResultsContent(res) {
     .join("");
 
   renderLeaderboardTable(res.leaderboard, "");
+  renderResultsAnalytics(res);
+  const legendEl = document.getElementById("scoring-legend");
+  if (legendEl && res.scoring?.formula_text) {
+    legendEl.textContent = res.scoring.formula_text;
+  }
 
   // Teilnehmer & ihre Sieger
   document.getElementById("voters-count").textContent = String(res.participant_winners.length);
@@ -992,6 +1111,13 @@ function renderLeaderboardTable(leaderboard, filter) {
     .map((e) => {
       const s = e.song;
       const extUrl = getExternalListenUrl(s);
+      const delta = s.seed - e.rank;
+      const deltaHtml =
+        delta > 0
+          ? `<span class="delta-up">▲ +${delta}</span>`
+          : delta < 0
+          ? `<span class="delta-down">▼ ${delta}</span>`
+          : `<span class="delta-flat">—</span>`;
       return `
         <tr>
           <td><strong>${medals[e.rank] || `#${e.rank}`}</strong></td>
@@ -1003,12 +1129,223 @@ function renderLeaderboardTable(leaderboard, filter) {
           <td>${e.champion_votes > 0 ? `👑 ${e.champion_votes}` : "—"}</td>
           <td>${e.win_rate}%</td>
           <td>${e.match_wins} / ${e.match_losses}</td>
+          <td>${deltaHtml}</td>
           <td>🔥 ${s.play_count}x</td>
           <td><a class="btn btn-secondary btn-sm" href="${esc(extUrl)}" target="_blank" rel="noopener">▶</a></td>
         </tr>
       `;
     })
     .join("");
+}
+
+function renderResultsAnalytics(res) {
+  const kpiEl = document.getElementById("results-kpi-strip");
+  const wrap = document.getElementById("analytics-container");
+  const an = res.analytics || {};
+  const sum = an.summary;
+
+  if (!sum) {
+    if (kpiEl) kpiEl.innerHTML = "";
+    if (wrap) wrap.innerHTML = `<p class="muted">Noch nicht genügend Daten für Analysen.</p>`;
+    return;
+  }
+
+  if (kpiEl) {
+    kpiEl.innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-value">${sum.total_decisions}</div>
+        <div class="kpi-label">Entschiedene Duelle gesamt</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-value">${sum.upset_rate}%</div>
+        <div class="kpi-label">Überraschungs-Siege (Underdogs)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-value">${sum.avg_consensus_agreement}%</div>
+        <div class="kpi-label">Durchschnittl. Server-Einigkeit</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-value">${sum.unique_champions}</div>
+        <div class="kpi-label">Verschiedene Platz-1-Songs</div>
+      </div>
+    `;
+  }
+
+  if (!wrap) return;
+
+  // 1. Awards & Highlights
+  const awards = [];
+  if (an.biggest_underdog) {
+    const u = an.biggest_underdog;
+    awards.push(`
+      <div class="award-card accent-green">
+        <div class="award-kicker">🚀 Größter Überraschungs-Hit (Underdog)</div>
+        <div class="award-main">${esc(songDisplayLabel(u.song))}</div>
+        <div class="award-sub">Von <strong>Seed #${u.song.seed}</strong> hoch auf <strong>Platz #${u.rank}</strong> (<span class="delta-up">+${u.seed_delta} Plätze</span> · ${u.points} Pkt.)</div>
+      </div>
+    `);
+  }
+  if (an.biggest_disappointment) {
+    const d = an.biggest_disappointment;
+    awards.push(`
+      <div class="award-card accent-red">
+        <div class="award-kicker">📉 Overhyped im Discord</div>
+        <div class="award-main">${esc(songDisplayLabel(d.song))}</div>
+        <div class="award-sub">Von <strong>Seed #${d.song.seed}</strong> runter auf <strong>Platz #${d.rank}</strong> (<span class="delta-down">${d.seed_delta} Plätze</span> · ${d.song.play_count}x im Discord)</div>
+      </div>
+    `);
+  }
+  if (an.most_polarizing) {
+    const pol = an.most_polarizing;
+    awards.push(`
+      <div class="award-card accent-pink">
+        <div class="award-kicker">🎭 Polarisierenster Song (Hassliebe)</div>
+        <div class="award-main">${esc(songDisplayLabel(pol.song))}</div>
+        <div class="award-sub">Alles von <strong>Runde ${pol.min_round}</strong> bis <strong>Runde ${pol.max_round}</strong> dabei (Streuung σ = ${pol.std_dev})</div>
+      </div>
+    `);
+  }
+  if (an.mainstream_voter) {
+    const mv = an.mainstream_voter;
+    awards.push(`
+      <div class="award-card accent-gold">
+        <div class="award-kicker">🤝 Mainstream-König</div>
+        <div class="award-main">${esc(mv.username)}</div>
+        <div class="award-sub"><strong>${mv.agreement_pct}%</strong> Übereinstimmung mit der Server-Mehrheit (${mv.matching_picks}/${mv.total_matches} Duelle)</div>
+      </div>
+    `);
+  }
+  if (an.hipster_voter) {
+    const hv = an.hipster_voter;
+    awards.push(`
+      <div class="award-card accent-blurple">
+        <div class="award-kicker">🦄 Hipster-Award (Einzigartigster Geschmack)</div>
+        <div class="award-main">${esc(hv.username)}</div>
+        <div class="award-sub">Nur <strong>${hv.agreement_pct}%</strong> Übereinstimmung mit dem Rest — komplett eigener Musikgeschmack!</div>
+      </div>
+    `);
+  }
+  if (an.soulmates) {
+    const sm = an.soulmates;
+    awards.push(`
+      <div class="award-card accent-green">
+        <div class="award-kicker">💞 Musik-Seelenverwandte</div>
+        <div class="award-main">${esc(sm.user_a)} & ${esc(sm.user_b)}</div>
+        <div class="award-sub">Stimmen in <strong>${sm.similarity_pct}%</strong> aller Duelle identisch ab (${sm.same_picks}/${sm.total_matches})!</div>
+      </div>
+    `);
+  }
+  if (an.rivals) {
+    const rv = an.rivals;
+    awards.push(`
+      <div class="award-card accent-red">
+        <div class="award-kicker">⚔️ Größte Musik-Rivalen</div>
+        <div class="award-main">${esc(rv.user_a)} vs. ${esc(rv.user_b)}</div>
+        <div class="award-sub">Nur <strong>${rv.similarity_pct}%</strong> gemeinsame Entscheidungen (${rv.same_picks}/${rv.total_matches})!</div>
+      </div>
+    `);
+  }
+
+  // 2. Verteilung der Platz-1-Stimmen
+  const champBars = (an.champion_distribution || [])
+    .map(
+      (c) => `
+      <div class="bar-item">
+        <div class="bar-item-head">
+          <span><strong>${esc(songDisplayLabel(c.song))}</strong></span>
+          <span>👑 ${c.champion_votes}x (${c.share_pct}%)</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill gold" style="width:${c.share_pct}%"></div></div>
+      </div>
+    `
+    )
+    .join("");
+
+  // 3. Top-Künstler-Ranking
+  const maxArtistPts = an.top_artists?.[0]?.total_points || 1;
+  const artistBars = (an.top_artists || [])
+    .slice(0, 8)
+    .map((a) => {
+      const pct = Math.max(6, Math.round((a.total_points / maxArtistPts) * 100));
+      return `
+        <div class="bar-item">
+          <div class="bar-item-head">
+            <span><strong>${esc(a.artist)}</strong> <span class="tiny muted">(${a.song_count} ${a.song_count === 1 ? "Song" : "Songs"} · ${a.win_rate}% Siege)</span></span>
+            <span><strong>${a.total_points} Pkt.</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+        </div>
+      `;
+    })
+    .join("");
+
+  // 4. Knappste Duelle
+  const renderDuelList = (duels, emptyText) => {
+    if (!duels?.length) return `<p class="tiny muted">${emptyText}</p>`;
+    return duels
+      .map((d) => {
+        const pctA = d.total_votes > 0 ? Math.round((d.votes_a / d.total_votes) * 100) : 50;
+        const pctB = 100 - pctA;
+        return `
+          <div class="duel-stat-row">
+            <div class="tiny muted" style="margin-bottom:4px">${esc(d.round_name)} · ${d.total_votes} direkte Stimmen</div>
+            <div class="duel-stat-names">
+              <span><strong>${esc(d.song_a.title)}</strong> (${d.votes_a})</span>
+              <span>(${d.votes_b}) <strong>${esc(d.song_b.title)}</strong></span>
+            </div>
+            <div class="split-bar">
+              <div class="split-a" style="width:${pctA}%"></div>
+              <div class="split-b" style="width:${pctB}%"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  };
+
+  // 5. Übereinstimmung aller Mitglieder mit Server-Konsens
+  const agreementBars = (an.voter_agreement || [])
+    .map(
+      (v) => `
+      <div class="bar-item">
+        <div class="bar-item-head">
+          <span><strong>${esc(v.username)}</strong></span>
+          <span>${v.agreement_pct}% (${v.matching_picks}/${v.total_matches})</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill green" style="width:${v.agreement_pct}%"></div></div>
+      </div>
+    `
+    )
+    .join("");
+
+  wrap.innerHTML = `
+    <div>
+      <h3 class="analytics-section-title">🏅 Community-Awards & Highlights</h3>
+      <div class="awards-grid">${awards.join("")}</div>
+    </div>
+
+    <div class="analytics-two-col">
+      <div class="analytics-panel">
+        <h3 class="analytics-section-title">👑 Verteilung der Platz-1-Stimmen</h3>
+        <div class="bar-list">${champBars || '<p class="tiny muted">Noch keine Daten.</p>'}</div>
+      </div>
+      <div class="analytics-panel">
+        <h3 class="analytics-section-title">🎤 Erfolgreichste Künstler (Gesamtpunkte)</h3>
+        <div class="bar-list">${artistBars || '<p class="tiny muted">Noch keine Daten.</p>'}</div>
+      </div>
+    </div>
+
+    <div class="analytics-two-col">
+      <div class="analytics-panel">
+        <h3 class="analytics-section-title">⚡ Knappste & spannendste Duelle</h3>
+        <div class="duel-stat-list">${renderDuelList(an.closest_duels, "Ab 2 Teilnehmern sichtbar.")}</div>
+      </div>
+      <div class="analytics-panel">
+        <h3 class="analytics-section-title">🤝 Server-Übereinstimmung pro Mitglied</h3>
+        <div class="bar-list">${agreementBars || '<p class="tiny muted">Noch keine Daten.</p>'}</div>
+      </div>
+    </div>
+  `;
 }
 
 // --- Admin View ---
@@ -1050,6 +1387,7 @@ async function loadAdminOverview() {
   document.getElementById("cfg-title").value = data.settings.tournament_title || "";
   document.getElementById("cfg-status").value = data.settings.status || "open";
   document.getElementById("cfg-reveal").value = data.settings.reveal_results || "1";
+  document.getElementById("cfg-scoring").value = data.settings.scoring_mode || "gentle";
 
   const botConfigured = state.tournament?.discord_bot_configured;
   const dbLabel = data.db_backend ? ` · Datenbank: <strong>${esc(data.db_backend)}</strong>` : "";
@@ -1202,6 +1540,40 @@ function bindEvents() {
     }
   });
 
+  async function copySpotifyPlaylist(reverseOrder) {
+    const lb = state.results?.leaderboard;
+    if (!lb?.length) return;
+    const ordered = reverseOrder ? lb.slice().reverse() : lb;
+    const urls = [];
+    const missing = [];
+    for (const entry of ordered) {
+      const s = entry.song;
+      if (s.spotify_id) {
+        urls.push(`https://open.spotify.com/track/${s.spotify_id}`);
+      } else {
+        missing.push(`#${entry.rank} ${songDisplayLabel(s)}`);
+      }
+    }
+    if (!urls.length) {
+      toast("Keine Spotify-Links vorhanden.", "error");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(urls.join("\n"));
+      const dirText = reverseOrder ? "Countdown (Ende → #1)" : "Platz #1 → Ende";
+      const extra = missing.length ? ` (${missing.length} ohne Spotify-ID übersprungen)` : "";
+      toast(
+        `🎧 ${urls.length} Spotify-Links (${dirText}) kopiert${extra}! In Spotify Desktop eine neue Playlist öffnen & Strg+V drücken!`,
+        "success"
+      );
+    } catch {
+      toast("Konnte nicht kopieren — bitte Browser-Berechtigung prüfen.", "error");
+    }
+  }
+
+  document.getElementById("btn-copy-spotify-top")?.addEventListener("click", () => copySpotifyPlaylist(false));
+  document.getElementById("btn-copy-spotify-countdown")?.addEventListener("click", () => copySpotifyPlaylist(true));
+
   // Join Form
   document.getElementById("join-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1225,13 +1597,24 @@ function bindEvents() {
     }
   });
 
-  // Results Subtabs & Search
-  document.querySelectorAll(".subtab").forEach((btn) => {
+  // Bracket-Filter (Alle / Obere Hälfte / Untere Hälfte / Ab Achtelfinale)
+  document.querySelectorAll("#bracket-filter-bar .subtab").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".subtab").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll("#bracket-filter-bar .subtab").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.bracketFilter = btn.dataset.bfilter || "all";
+      renderBracket();
+    });
+  });
+
+  // Results Subtabs & Search
+  document.querySelectorAll("#view-results .subtab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#view-results .subtab").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       const target = btn.dataset.resTab;
       document.getElementById("res-tab-leaderboard").classList.toggle("hidden", target !== "leaderboard");
+      document.getElementById("res-tab-analytics").classList.toggle("hidden", target !== "analytics");
       document.getElementById("res-tab-voters").classList.toggle("hidden", target !== "voters");
     });
   });
@@ -1271,6 +1654,7 @@ function bindEvents() {
           tournament_title: document.getElementById("cfg-title").value,
           status: document.getElementById("cfg-status").value,
           reveal_results: document.getElementById("cfg-reveal").value,
+          scoring_mode: document.getElementById("cfg-scoring").value,
         }),
       });
       toast("Einstellungen gespeichert!", "success");
