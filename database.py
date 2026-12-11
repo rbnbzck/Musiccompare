@@ -25,6 +25,22 @@ except ImportError:  # pragma: no cover
     dict_row = None
 
 
+# Fest ausgeschlossene Songs (werden ohne Vote-Reset & ohne JSON-Änderung als Freilos behandelt)
+DEFAULT_DISQUALIFIED_SPOTIFY_IDS = frozenset({"3SSgZ8RyjaCinKAz1GlkVu"})
+DEFAULT_DISQUALIFIED_PAIRS = frozenset({("lass leben", "große zeit"), ("lass leben", "grosse zeit")})
+
+
+def is_default_disqualified_song(song: dict[str, Any] | None) -> bool:
+    if not song:
+        return False
+    sp_id = (song.get("spotify_id") or "").strip()
+    if sp_id and sp_id in DEFAULT_DISQUALIFIED_SPOTIFY_IDS:
+        return True
+    artist = (song.get("artist") or "").strip().lower()
+    title = (song.get("title") or "").strip().lower()
+    return (artist, title) in DEFAULT_DISQUALIFIED_PAIRS
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -183,6 +199,7 @@ class Database:
                 "scoring_mode": "gentle",
                 "draw_mode": "random",
                 "bracket_draw_seed": "2026",
+                "disqualified_song_ids": "[]",
                 "last_scan_info": "",
             }
             for k, v in defaults.items():
@@ -373,18 +390,53 @@ class Database:
             self.reset_participants()
         return new_seed
 
+    def get_disqualified_song_ids(self) -> set[int]:
+        """Gibt alle disqualifizierten Song-IDs zurück (Default-Blocklist + Admin-Einstellung)."""
+        cfg = self.get_settings()
+        dq_ids: set[int] = set()
+        try:
+            raw = json.loads(cfg.get("disqualified_song_ids") or "[]")
+            if isinstance(raw, list):
+                dq_ids.update(int(x) for x in raw if str(x).isdigit())
+        except (ValueError, TypeError):
+            pass
+
+        for s in self.get_songs():
+            if is_default_disqualified_song(s):
+                dq_ids.add(int(s["id"]))
+        return dq_ids
+
+    def set_song_disqualified(self, song_id: int, disqualified: bool) -> set[int]:
+        cfg = self.get_settings()
+        current: set[int] = set()
+        try:
+            raw = json.loads(cfg.get("disqualified_song_ids") or "[]")
+            if isinstance(raw, list):
+                current.update(int(x) for x in raw if str(x).isdigit())
+        except (ValueError, TypeError):
+            pass
+        if disqualified:
+            current.add(int(song_id))
+        else:
+            current.discard(int(song_id))
+        self.set_setting("disqualified_song_ids", json.dumps(sorted(current)))
+        return self.get_disqualified_song_ids()
+
+    def get_active_songs(self) -> list[dict[str, Any]]:
+        """Gibt alle aktiven (nicht disqualifizierten) Songs in Seed-Reihenfolge zurück."""
+        dq = self.get_disqualified_song_ids()
+        return [s for s in self.get_songs() if int(s["id"]) not in dq]
+
     def get_seeded_bracket_slots(
-        self, participant_id: str | None = None
+        self, participant_id: str | None = None, include_disqualified: bool = False
     ) -> list[dict[str, Any] | None]:
         """Gibt die Songs in der Turnierbaum-Reihenfolge (Slot 0..P-1) zurück.
 
         Bei draw_mode == 'random' (Standard):
-        - Jedes Mitglied (participant_id) bekommt seine EIGENE zufällige Auslosung der 64 Plätze
-          in der Runde der 64 (deterministisch aus bracket_draw_seed + participant_id, sodass
-          beim Weiter-Spielen immer exakt derselbe persönliche Baum geladen wird).
-        - Bei Play-In/Quali (z. B. 83 Songs): Die 19 Quali-Paarungen (#46 vs #83 .. #64 vs #65)
-          bleiben für alle exakt unverändert!
-        Bei draw_mode == 'seeded': Klassisches Seeding (#1 vs #64, #2 vs #63 ...).
+        - Jedes Mitglied (participant_id) bekommt seine EIGENE zufällige Auslosung der Quali
+          und der Runde der 64 (deterministisch aus bracket_draw_seed + participant_id).
+        - Disqualifizierte Songs werden ERST NACH der Auslosung durch None (Freilos) ersetzt,
+          sodass sich kein einziger anderer Slot verschiebt und alle bestehenden Votes erhalten bleiben!
         """
         songs = self.get_songs()
         if len(songs) < 2:
@@ -396,47 +448,49 @@ class Database:
 
         cfg = self.get_settings()
         draw_mode = cfg.get("draw_mode", "random")
-        if draw_mode != "random":
-            return base_slots
 
-        # Ohne participant_id (z. B. Community-Konsens-Baum): klassische Setzliste als neutrale Referenz
-        if not participant_id:
-            return base_slots
+        result_slots: list[dict[str, Any] | None]
+        if draw_mode != "random" or not participant_id:
+            result_slots = base_slots
+        else:
+            draw_seed = cfg.get("bracket_draw_seed", "2026")
+            rng = random.Random(f"{draw_seed}:{participant_id}")
+            has_play_in = len(songs) < size
 
-        draw_seed = cfg.get("bracket_draw_seed", "2026")
-        rng = random.Random(f"{draw_seed}:{participant_id}")
-        has_play_in = len(songs) < size
+            if has_play_in:
+                bye_count = size - len(songs)
+                bye_songs = [s for s in songs[:size] if s["seed"] <= bye_count]
+                quali_songs = [s for s in songs[:size] if s["seed"] > bye_count]
 
-        if has_play_in:
-            # Top N (z. B. 45) bekommen Freilos, die übrigen (z. B. 38 Songs = #46..#83) spielen die Quali.
-            # Sowohl die 19 Quali-Paarungen als auch alle 64 R64-Plätze werden pro Mitglied zufällig gelost!
-            bye_count = size - len(songs)
-            bye_songs = [s for s in songs[:size] if s["seed"] <= bye_count]
-            quali_songs = [s for s in songs[:size] if s["seed"] > bye_count]
+                rng.shuffle(quali_songs)
+                quali_pairs: list[tuple[dict[str, Any] | None, dict[str, Any] | None]] = [
+                    (quali_songs[2 * i], quali_songs[2 * i + 1])
+                    for i in range(len(quali_songs) // 2)
+                ]
+                if len(quali_songs) % 2 == 1:
+                    quali_pairs.append((quali_songs[-1], None))
 
-            rng.shuffle(quali_songs)
-            quali_pairs: list[tuple[dict[str, Any] | None, dict[str, Any] | None]] = [
-                (quali_songs[2 * i], quali_songs[2 * i + 1])
-                for i in range(len(quali_songs) // 2)
-            ]
-            # Sicherheits-Fallback, falls eine ungerade Anzahl Quali-Songs übrig wäre
-            if len(quali_songs) % 2 == 1:
-                quali_pairs.append((quali_songs[-1], None))
+                pairs: list[tuple[dict[str, Any] | None, dict[str, Any] | None]] = [
+                    (s, None) for s in bye_songs
+                ] + quali_pairs
+                rng.shuffle(pairs)
+                shuffled: list[dict[str, Any] | None] = []
+                for a, b in pairs:
+                    shuffled.append(a)
+                    shuffled.append(b)
+                result_slots = shuffled
+            else:
+                shuffled_all = list(base_slots)
+                rng.shuffle(shuffled_all)
+                result_slots = shuffled_all
 
-            pairs: list[tuple[dict[str, Any] | None, dict[str, Any] | None]] = [
-                (s, None) for s in bye_songs
-            ] + quali_pairs
-            rng.shuffle(pairs)
-            shuffled: list[dict[str, Any] | None] = []
-            for a, b in pairs:
-                shuffled.append(a)
-                shuffled.append(b)
-            return shuffled
+        if include_disqualified:
+            return result_slots
 
-        # Ohne Qualirunde: alle Songs für dieses Mitglied zufällig mischen
-        shuffled_all = list(base_slots)
-        rng.shuffle(shuffled_all)
-        return shuffled_all
+        dq_ids = self.get_disqualified_song_ids()
+        if not dq_ids:
+            return result_slots
+        return [None if (s is not None and int(s["id"]) in dq_ids) else s for s in result_slots]
 
     def get_slots_for_participant(self, participant_id: str) -> list[dict[str, Any] | None]:
         return self.get_seeded_bracket_slots(participant_id=participant_id)

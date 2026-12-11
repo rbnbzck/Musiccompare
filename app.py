@@ -200,7 +200,7 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
     @app.get("/api/tournament")
     def get_tournament() -> dict[str, Any]:
         cfg = db.get_settings()
-        songs = db.get_songs()
+        songs = db.get_active_songs()
         slots = db.get_seeded_bracket_slots()
         bracket_size = len(slots)
         real_song_count = sum(1 for s in slots if s is not None)
@@ -321,8 +321,9 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
         if len(slots) < 2:
             raise HTTPException(status_code=400, detail="Es sind noch keine Turnier-Songs geladen.")
 
+        dq_ids = db.get_disqualified_song_ids()
         clean_picks, winner_song_id, is_completed, playable_matches = analyze_participant_picks(
-            slots, payload.picks
+            slots, payload.picks, disqualified_ids=dq_ids
         )
         try:
             updated = db.save_participant_picks(
@@ -384,6 +385,7 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             participants,
             scoring_mode=scoring_mode,
             slots_provider=db.get_slots_for_participant,
+            disqualified_ids=db.get_disqualified_song_ids(),
         )
         results["locked"] = False
         results["discord_markdown"] = format_results_markdown(
@@ -400,9 +402,14 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
     @app.get("/api/admin/overview")
     def admin_overview(x_admin_password: str | None = Header(default=None)) -> dict[str, Any]:
         verify_admin(x_admin_password)
+        dq_ids = db.get_disqualified_song_ids()
+        songs_out = [
+            {**s, "disqualified": int(s["id"]) in dq_ids}
+            for s in db.get_songs()
+        ]
         return {
             "settings": db.get_settings(),
-            "songs": db.get_songs(),
+            "songs": songs_out,
             "raw_songs_count": len(db.get_raw_songs(limit=1000)),
             "participants": db.list_participants(),
             "db_backend": db.backend_name,

@@ -144,9 +144,12 @@ def _resolve_match_pair(
 
 
 def analyze_participant_picks(
-    slots: list[dict[str, Any] | None], raw_picks: dict[str, Any]
+    slots: list[dict[str, Any] | None],
+    raw_picks: dict[str, Any],
+    disqualified_ids: set[int] | None = None,
 ) -> tuple[dict[str, int], int | None, bool, int]:
-    """Validiert Picks inkl. Quali-Freilosen, R64-Skip (SKIP_PICK=0) und daraus folgenden R32+-Freilosen.
+    """Validiert Picks inkl. Quali-Freilosen, R64-Skip (SKIP_PICK=0), nachträglicher Disqualifikation
+    und daraus folgenden R32+-Freilosen.
 
     Returns: (clean_picks, winner_song_id, is_completed, playable_matches_count)
     """
@@ -158,6 +161,7 @@ def analyze_participant_picks(
     if len(real_songs) < 2:
         return {}, None, False, 0
 
+    dq_ids = disqualified_ids or set()
     total_rounds = int(math.log2(size))
     skip_round = get_skip_allowed_round(size)
     clean: dict[str, int] = {}
@@ -169,6 +173,11 @@ def analyze_participant_picks(
         for m in range(matches_in_round):
             match_key = f"r{r}-m{m}"
             comp_a, comp_b = _resolve_match_pair(slots, resolved, r, m)
+
+            # Beide Slots leer in Runde 0 (falls beide Quali-Songs disqualifiziert wurden)
+            if r == 0 and comp_a is None and comp_b is None:
+                resolved[match_key] = SKIP_PICK
+                continue
 
             # Freilos (Bye) in Runde 0 (Quali) -> einziger Teilnehmer rückt automatisch weiter
             if r == 0 and (comp_a is None) != (comp_b is None):
@@ -202,12 +211,19 @@ def analyze_participant_picks(
             elif skip_round is not None and r == skip_round and chosen_int == SKIP_PICK:
                 clean[match_key] = SKIP_PICK
                 resolved[match_key] = SKIP_PICK
+            elif chosen_int is not None and chosen_int in dq_ids:
+                # Bestehender Vote vor nachträglicher Disqualifikation eines Songs:
+                # Vote bleibt gültig ohne Reset! In R64 -> Skip (0 Pkt.), sonst weiterrücken des Gegners.
+                if skip_round is not None and r == skip_round:
+                    clean[match_key] = SKIP_PICK
+                    resolved[match_key] = SKIP_PICK
+                else:
+                    clean[match_key] = comp_a
+                    resolved[match_key] = comp_a
 
     final_key = f"r{total_rounds - 1}-m0"
     final_val = resolved.get(final_key)
     winner_song_id = final_val if (final_val is not None and final_val > 0) else None
-    # Abgeschlossen wenn alle derzeit spielbaren Duelle entschieden sind & ein echter Sieger feststeht
-    # (falls ein R32-Match noch offene Vorgänger hat, ist final_val None -> is_completed False!)
     is_completed = (
         playable_matches > 0
         and len(clean) == playable_matches
@@ -217,13 +233,17 @@ def analyze_participant_picks(
 
 
 def validate_and_clean_picks(
-    slots: list[dict[str, Any] | None], raw_picks: dict[str, Any]
+    slots: list[dict[str, Any] | None],
+    raw_picks: dict[str, Any],
+    disqualified_ids: set[int] | None = None,
 ) -> tuple[dict[str, int], int | None, bool]:
     """Validiert Picks eines Teilnehmers entlang des KO-Baums (inkl. Freilose & R64-Skip).
 
     Returns: (clean_picks, winner_song_id, is_completed)
     """
-    clean, winner_song_id, is_completed, _ = analyze_participant_picks(slots, raw_picks)
+    clean, winner_song_id, is_completed, _ = analyze_participant_picks(
+        slots, raw_picks, disqualified_ids=disqualified_ids
+    )
     return clean, winner_song_id, is_completed
 
 
@@ -232,6 +252,7 @@ def evaluate_tournament(
     participants: list[dict[str, Any]],
     scoring_mode: str = DEFAULT_SCORING_MODE,
     slots_provider: Callable[[str], list[dict[str, Any] | None]] | None = None,
+    disqualified_ids: set[int] | None = None,
 ) -> dict[str, Any]:
     """Berechnet Gesamtsieger, Rangliste, Community-Konsens-Baum, Analysen & Teilnehmer-Übersicht.
     Unterstützt sowohl gemeinsame Turnierbäume als auch individuelle Zufalls-Bäume pro Mitglied
@@ -291,7 +312,9 @@ def evaluate_tournament(
 
     for p in completed:
         p_slots = slots_provider(p["id"]) if slots_provider else slots
-        clean_picks, winner_id, is_done = validate_and_clean_picks(p_slots, p.get("picks") or {})
+        clean_picks, winner_id, is_done = validate_and_clean_picks(
+            p_slots, p.get("picks") or {}, disqualified_ids=disqualified_ids
+        )
         if not is_done or winner_id is None:
             continue
 
@@ -311,6 +334,11 @@ def evaluate_tournament(
             for m in range(matches_in_round):
                 key = f"r{r}-m{m}"
                 comp_a, comp_b = _resolve_match_pair(p_slots, resolved, r, m)
+
+                # Beide Slots leer in Runde 0 (beide Quali-Songs disqualifiziert)
+                if r == 0 and comp_a is None and comp_b is None:
+                    resolved[key] = SKIP_PICK
+                    continue
 
                 # Automatisches Freilos in Runde 0 (Quali)
                 if r == 0 and (comp_a is None) != (comp_b is None):
