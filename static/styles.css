@@ -149,6 +149,9 @@ code {
   cursor: pointer;
   font-weight: 600;
   font-size: 0.88rem;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
   transition: all 0.18s ease;
 }
 .nav-tab:hover {

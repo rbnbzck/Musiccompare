@@ -260,6 +260,54 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             "admin_password_required": bool(settings.admin_password),
         }
 
+    @app.get("/api/all-songs")
+    def get_all_scraped_songs() -> dict[str, Any]:
+        raw = db.get_raw_songs(limit=20000)
+        raw.sort(
+            key=lambda s: (
+                -int(s["play_count"]),
+                (s.get("artist") or "").lower(),
+                (s.get("title") or "").lower(),
+            )
+        )
+        dq_ids = db.get_disqualified_song_ids()
+        active_keys = {
+            ((s.get("artist") or "").strip().lower(), (s.get("title") or "").strip().lower())
+            for s in db.get_songs()
+            if int(s["id"]) not in dq_ids
+        }
+        dq_keys = {
+            ((s.get("artist") or "").strip().lower(), (s.get("title") or "").strip().lower())
+            for s in db.get_songs()
+            if int(s["id"]) in dq_ids
+        }
+        items = []
+        total_plays = 0
+        for rank, s in enumerate(raw, start=1):
+            plays = int(s["play_count"])
+            total_plays += plays
+            pair = ((s.get("artist") or "").strip().lower(), (s.get("title") or "").strip().lower())
+            items.append(
+                {
+                    "rank": rank,
+                    "title": s["title"],
+                    "artist": s["artist"],
+                    "play_count": plays,
+                    "url": s["url"],
+                    "spotify_id": s["spotify_id"],
+                    "youtube_id": s["youtube_id"],
+                    "in_tournament": pair in active_keys,
+                    "disqualified": pair in dq_keys,
+                }
+            )
+        return {
+            "total_songs": len(items),
+            "total_plays": total_plays,
+            "in_tournament_count": sum(1 for x in items if x["in_tournament"]),
+            "scan_info": db.get_settings().get("last_scan_info", ""),
+            "songs": items,
+        }
+
     @app.get("/api/songs/{song_id}/preview")
     def get_song_preview(song_id: int, refresh: bool = False) -> dict[str, str]:
         songs = db.get_songs()
@@ -569,6 +617,10 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
     @app.get("/")
     def serve_index() -> FileResponse:
         return FileResponse(str(STATIC_DIR / "index.html"))
+
+    @app.get("/songs")
+    def serve_all_songs() -> FileResponse:
+        return FileResponse(str(STATIC_DIR / "songs.html"))
 
     return app
 
