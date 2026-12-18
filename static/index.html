@@ -5,13 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Boon Song des Jahres</title>
   <link rel="icon" type="image/jpeg" href="/static/logo.jpg" />
-  <link rel="stylesheet" href="/static/styles.css?v=18" />
+  <link rel="stylesheet" href="/static/styles.css?v=21" />
 </head>
 <body>
   <div class="bg-glow bg-glow-1"></div>
   <div class="bg-glow bg-glow-2"></div>
 
   <header class="topbar">
+    <!-- Spoilerfreie Recap-Leiste ganz oben (ohne den Sieger zu spoilern!) -->
+    <div id="winner-top-banner" class="winner-top-banner hidden" role="region" aria-label="Boon Song des Jahres Recap">
+      <div class="winner-top-banner-inner">
+        <div class="winner-top-left">
+          <span class="winner-top-pill" id="winner-top-pill">👑 Boon Song des Jahres 2026</span>
+          <a class="winner-top-song" id="winner-top-song" href="/recap" style="text-decoration:none;">Die Auswertung ist da — schau dir jetzt den Top-10-Countdown an!</a>
+          <span class="winner-top-meta" id="winner-top-meta"></span>
+        </div>
+        <div class="winner-top-actions">
+          <a class="winner-top-btn recap" id="winner-top-recap" href="/recap">✨ Recap starten</a>
+          <button class="winner-top-btn" id="winner-top-results" type="button">🏆 Auswertung</button>
+          <button class="winner-top-close" id="winner-top-close" type="button" title="Banner ausblenden" aria-label="Banner schließen">✕</button>
+        </div>
+      </div>
+    </div>
+
     <div class="topbar-inner">
       <div class="brand" id="brand-home" role="button" tabindex="0">
         <img src="/static/logo.jpg" alt="Boon Song des Jahres Logo" class="brand-logo" />
@@ -194,6 +210,7 @@
           <div class="winner-stats" id="ow-stats"></div>
           <div id="ow-player" class="winner-player"></div>
           <div class="btn-row">
+            <a class="btn btn-recap" href="/recap">✨ Recap-Show starten (Top-10-Countdown)</a>
             <button class="btn btn-primary" id="btn-copy-discord">📋 Ergebnis für Discord kopieren</button>
             <button class="btn btn-spotify" id="btn-copy-spotify-top" title="Kopiert alle Spotify-Links (Platz 1 → Ende) — in Spotify Desktop einfach in einer leeren Playlist Strg+V drücken!">🎧 Spotify-Playlist kopieren (#1 → Ende)</button>
             <button class="btn btn-secondary" id="btn-copy-spotify-countdown" title="Umgekehrte Reihenfolge: vom letzten Platz hoch bis Platz #1">🎧 Countdown (Ende → #1)</button>
@@ -267,6 +284,17 @@
         <div class="admin-grid">
           <!-- Schnellaktionen & Status -->
           <div class="card">
+            <h3>🎛️ Schnellsteuerung: Voting & Auswertung</h3>
+            <p class="muted tiny" style="margin-bottom: 10px;">
+              Du kannst das Voting unabhängig von der Auswertung schließen — z. B. erst <strong>Voting schließen</strong>, dann live im Discord <strong>Recap</strong> streamen und erst danach <strong>Auswertung für alle freischalten</strong>.
+            </p>
+            <div class="status-row" id="admin-live-badges" style="margin-bottom: 12px;"></div>
+            <div class="btn-row wrap" style="margin-bottom: 14px;">
+              <button type="button" class="btn btn-danger" id="btn-toggle-voting">🔴 Voting schließen</button>
+              <button type="button" class="btn btn-primary" id="btn-toggle-reveal">🌍 Auswertung & Recap freischalten</button>
+            </div>
+
+            <hr class="divider" />
             <h3>⚙️ Turnier-Einstellungen</h3>
             <form id="admin-settings-form" class="stack-form">
               <label class="field">
@@ -274,18 +302,18 @@
                 <input type="text" id="cfg-title" class="input" />
               </label>
               <label class="field">
-                <span>Turnier-Status</span>
+                <span>Voting-Status</span>
                 <select id="cfg-status" class="input">
-                  <option value="open">🟢 Offen (Mitglieder können abstimmen)</option>
-                  <option value="closed">🔴 Beendet (Abstimmung gesperrt)</option>
+                  <option value="open">🟢 Voting offen (Mitglieder können abstimmen)</option>
+                  <option value="closed">🔴 Voting geschlossen (keine neuen Votes / Änderungen)</option>
                 </select>
               </label>
               <label class="field">
-                <span>Auswertung / Spoiler-Schutz</span>
+                <span>Auswertung anzeigen / Spoiler-Schutz</span>
                 <select id="cfg-reveal" class="input">
-                  <option value="1">Nach eigenem Abschluss sichtbar (Empfohlen)</option>
-                  <option value="2">Immer für alle sichtbar</option>
-                  <option value="0">Geheim bis Turnier beendet wird</option>
+                  <option value="0">🔒 Auswertung gesperrt (nur Admin — auch bei geschlossenem Voting)</option>
+                  <option value="1">✅ Nach eigenem Abschluss sichtbar (Spoiler-Schutz)</option>
+                  <option value="2">🌍 Auswertung & Recap für alle freigeschaltet</option>
                 </select>
               </label>
               <label class="field">
@@ -306,6 +334,15 @@
               </label>
               <button type="submit" class="btn btn-primary">Einstellungen speichern</button>
             </form>
+
+            <hr class="divider" />
+            <h4>✨ Live-Präsentation (Spotify Wrapped)</h4>
+            <p class="muted tiny">
+              Startet die Vollbild-Recap-Show inkl. Top-10-Countdown (eine eigene Seite pro Song mit Hörprobe) — ideal zum Streamen im Discord!
+            </p>
+            <div class="btn-row wrap" style="margin-bottom: 12px;">
+              <a class="btn btn-recap" href="/recap">✨ Recap-Präsentation öffnen</a>
+            </div>
 
             <hr class="divider" />
             <h4>🎲 Auslosung</h4>
@@ -409,7 +446,7 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=18"></script>
+  <script src="/static/app.js?v=23"></script>
   <script src="https://open.spotify.com/embed/iframe-api/v1" async></script>
 </body>
 </html>

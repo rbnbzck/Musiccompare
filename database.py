@@ -7,12 +7,16 @@ PostgreSQL (z. B. kostenloses Neon.tech) genutzt — ansonsten lokal SQLite (WAL
 from __future__ import annotations
 
 import json
+import logging
 import random
 import secrets
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterator
+
+logger = logging.getLogger("database")
 
 from config import settings
 from song_parser import extract_media_ids, generate_bracket_seed_order
@@ -103,24 +107,67 @@ class Database:
                 "Bitte 'pip install -r requirements.txt' ausführen."
             )
 
-        self.init_db()
+        self._schema_ready = False
+        self._initializing_schema = False
+        if self.is_postgres:
+            # Nicht beim Import abstürzen, falls Neon gerade aus dem Schlaf aufwacht -> Uvicorn startet sofort!
+            try:
+                self.init_db()
+            except Exception as exc:
+                logger.warning(
+                    "Neon/Postgres beim Start noch nicht bereit (%s) — init_db wird beim ersten Request nachgeholt.",
+                    exc,
+                )
+        else:
+            self.init_db()
 
     @property
     def backend_name(self) -> str:
         return "PostgreSQL (Cloud)" if self.is_postgres else "SQLite (Lokal)"
 
+    def _open_postgres_connection(self) -> Any:
+        delays = (0.5, 1.5, 3.0)
+        last_exc: Exception | None = None
+        for attempt in range(len(delays) + 1):
+            try:
+                return psycopg.connect(
+                    self.database_url,
+                    row_factory=dict_row,
+                    connect_timeout=10,
+                )
+            except Exception as exc:
+                last_exc = exc
+                if attempt < len(delays):
+                    logger.warning(
+                        "Postgres-Verbindung Versuch %d fehlgeschlagen (%s) — neuer Versuch in %.1fs...",
+                        attempt + 1,
+                        exc,
+                        delays[attempt],
+                    )
+                    time.sleep(delays[attempt])
+        assert last_exc is not None
+        raise last_exc
+
     @contextmanager
     def connect(self) -> Iterator[_DBSession]:
         if self.is_postgres:
-            conn = psycopg.connect(self.database_url, row_factory=dict_row)
+            if not self._schema_ready and not self._initializing_schema:
+                self.init_db()
+            conn = self._open_postgres_connection()
             try:
                 yield _DBSession(conn, is_postgres=True)
                 conn.commit()
             except Exception:
-                conn.rollback()
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
                 raise
             finally:
-                conn.close()
+                try:
+                    conn.close()
+                except Exception:
+                    pass
         else:
             conn = sqlite3.connect(self.db_path, timeout=15.0)
             conn.row_factory = sqlite3.Row
@@ -136,6 +183,16 @@ class Database:
                 conn.close()
 
     def init_db(self) -> None:
+        if self._initializing_schema:
+            return
+        self._initializing_schema = True
+        try:
+            self._run_init_db_statements()
+            self._schema_ready = True
+        finally:
+            self._initializing_schema = False
+
+    def _run_init_db_statements(self) -> None:
         id_pk = "SERIAL PRIMARY KEY" if self.is_postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
         statements = [
             """

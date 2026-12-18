@@ -74,6 +74,158 @@ code {
   border-bottom: 1px solid var(--border);
 }
 
+/* Spoilerfreies Gewinner-Popup-Banner ganz oben in der Leiste */
+.winner-top-banner {
+  background: linear-gradient(
+    90deg,
+    rgba(245, 158, 11, 0.24) 0%,
+    rgba(251, 191, 36, 0.34) 45%,
+    rgba(30, 215, 96, 0.22) 100%
+  );
+  border-bottom: 1px solid rgba(251, 191, 36, 0.55);
+  box-shadow: 0 6px 24px rgba(251, 191, 36, 0.14);
+  animation: winnerBannerDrop 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes winnerBannerDrop {
+  from {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.winner-top-banner-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 8px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: nowrap;
+}
+
+.winner-top-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.winner-top-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #fde047, #f59e0b);
+  color: #1c1200;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 2px 10px rgba(245, 158, 11, 0.4);
+}
+
+.winner-top-song {
+  font-weight: 800;
+  font-size: 0.94rem;
+  color: #fffbeb;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.winner-top-meta {
+  font-size: 0.8rem;
+  color: #fde68a;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.winner-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 900px) {
+  .winner-top-banner-inner {
+    flex-wrap: wrap;
+    padding: 8px 14px;
+  }
+  .winner-top-left {
+    flex-wrap: wrap;
+  }
+  .winner-top-song {
+    white-space: normal;
+  }
+}
+
+.winner-top-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-decoration: none;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(10, 12, 22, 0.45);
+  color: #fff;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.16s ease;
+  white-space: nowrap;
+}
+
+.winner-top-btn:hover {
+  transform: translateY(-1px);
+  background: rgba(10, 12, 22, 0.72);
+}
+
+.winner-top-btn.recap {
+  background: linear-gradient(135deg, #1ed760, #38bdf8);
+  color: #061419;
+  border-color: transparent;
+}
+
+.winner-top-btn.recap:hover {
+  filter: brightness(1.08);
+  background: linear-gradient(135deg, #1ed760, #38bdf8);
+}
+
+.winner-top-close {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fef3c7;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.winner-top-close:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
 .topbar-inner {
   max-width: 1280px;
   margin: 0 auto;
@@ -337,6 +489,17 @@ code {
 }
 .btn-danger:hover {
   background: rgba(237, 66, 69, 0.28);
+}
+.btn-recap {
+  background: linear-gradient(135deg, #1ed760 0%, #38bdf8 55%, #a855f7 100%);
+  color: #071018;
+  font-weight: 800;
+  text-decoration: none;
+  box-shadow: 0 6px 20px rgba(30, 215, 96, 0.28);
+}
+.btn-recap:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
 }
 .btn-lg {
   padding: 13px 22px;

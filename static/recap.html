@@ -1,0 +1,2411 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2026 Recap — Boon Song des Jahres</title>
+  <link rel="icon" type="image/jpeg" href="/static/logo.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;700;800&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --font-display: "Space Grotesk", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      --font-body: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      --ink: #ffffff;
+      --ink-soft: rgba(255, 255, 255, 0.8);
+      --ink-muted: rgba(255, 255, 255, 0.6);
+      --glass: rgba(10, 12, 22, 0.34);
+      --glass-strong: rgba(10, 12, 22, 0.56);
+      --glass-border: rgba(255, 255, 255, 0.18);
+      --accent: #1ed760;
+      --gold: #ffd54f;
+      --silver: #e2e8f0;
+      --bronze: #f59e0b;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: var(--font-body);
+      color: var(--ink);
+      background: #090b12;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* --- Animated Wrapped Stage Background --- */
+    .stage-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      transition: background 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+      background: radial-gradient(circle at 20% 20%, #1db954 0%, #0f172a 55%, #070912 100%);
+      overflow: hidden;
+    }
+
+    .stage-orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(90px);
+      opacity: 0.55;
+      pointer-events: none;
+      transition: background 0.8s ease, transform 1.2s ease;
+      animation: orbFloat 14s ease-in-out infinite alternate;
+    }
+
+    .stage-orb.orb-1 {
+      width: 56vw;
+      height: 56vw;
+      max-width: 720px;
+      max-height: 720px;
+      top: -18%;
+      left: -12%;
+      background: #1ed760;
+    }
+
+    .stage-orb.orb-2 {
+      width: 48vw;
+      height: 48vw;
+      max-width: 640px;
+      max-height: 640px;
+      bottom: -20%;
+      right: -10%;
+      background: #ff2e93;
+      animation-delay: -5s;
+    }
+
+    .stage-orb.orb-3 {
+      width: 34vw;
+      height: 34vw;
+      max-width: 460px;
+      max-height: 460px;
+      top: 42%;
+      left: 58%;
+      background: #5865f2;
+      opacity: 0.35;
+      animation-delay: -9s;
+    }
+
+    @keyframes orbFloat {
+      0% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(32px, -24px) scale(1.08); }
+      100% { transform: translate(-24px, 28px) scale(0.96); }
+    }
+
+    /* Subtle noise / grain & Wrapped ribbon stripes */
+    .stage-pattern {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background-image:
+        radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+      background-size: 28px 28px;
+      mask-image: radial-gradient(circle at center, black 35%, transparent 90%);
+      opacity: 0.45;
+    }
+
+    #confetti-canvas {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      pointer-events: none;
+    }
+
+    /* --- Top Story Progress Bar + Presenter HUD --- */
+    .hud-top {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 30;
+      padding: 14px 20px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: linear-gradient(180deg, rgba(6, 8, 16, 0.65) 0%, rgba(6, 8, 16, 0) 100%);
+    }
+
+    .story-bars {
+      display: flex;
+      gap: 5px;
+      width: 100%;
+      max-width: 1240px;
+      margin: 0 auto;
+    }
+
+    .story-bar {
+      flex: 1;
+      height: 4px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.22);
+      cursor: pointer;
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.15s ease, background 0.2s ease;
+    }
+
+    .story-bar:hover {
+      transform: scaleY(1.8);
+      background: rgba(255, 255, 255, 0.4);
+    }
+
+    .story-bar.done {
+      background: rgba(255, 255, 255, 0.88);
+    }
+
+    .story-bar.active {
+      background: rgba(255, 255, 255, 0.35);
+    }
+
+    .story-bar.active::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: #ffffff;
+      border-radius: 99px;
+      box-shadow: 0 0 10px rgba(255, 255, 255, 0.9);
+      animation: barFill 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @keyframes barFill {
+      from { transform: scaleX(0); transform-origin: left; }
+      to { transform: scaleX(1); transform-origin: left; }
+    }
+
+    .hud-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      width: 100%;
+      max-width: 1240px;
+      margin: 0 auto;
+      flex-wrap: wrap;
+    }
+
+    .hud-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 0.92rem;
+      letter-spacing: 0.02em;
+      text-decoration: none;
+      color: #fff;
+    }
+
+    .hud-brand img {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid rgba(255, 255, 255, 0.45);
+    }
+
+    .demo-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 99px;
+      font-size: 0.74rem;
+      font-weight: 800;
+      background: rgba(250, 204, 21, 0.22);
+      border: 1px solid rgba(250, 204, 21, 0.55);
+      color: #fde047;
+    }
+
+    .hud-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .hud-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 99px;
+      background: var(--glass);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(12px);
+      color: #fff;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.2s ease, transform 0.15s ease, border-color 0.2s ease;
+      text-decoration: none;
+    }
+
+    .hud-chip:hover {
+      background: rgba(255, 255, 255, 0.18);
+      transform: translateY(-1px);
+    }
+
+    .hud-chip.active-toggle {
+      background: rgba(30, 215, 96, 0.25);
+      border-color: rgba(30, 215, 96, 0.75);
+      color: #86efac;
+    }
+
+    .vol-chip {
+      cursor: default;
+      padding: 4px 12px;
+    }
+
+    .vol-chip input[type="range"] {
+      width: 78px;
+      accent-color: #1ed760;
+      cursor: pointer;
+    }
+
+    .vol-btn {
+      background: none;
+      border: none;
+      color: #fff;
+      font-size: 1rem;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .slide-counter {
+      font-variant-numeric: tabular-nums;
+      opacity: 0.85;
+      cursor: default;
+    }
+
+    /* --- Main Slide Stage --- */
+    .stage {
+      position: relative;
+      z-index: 10;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 86px 76px 76px;
+    }
+
+    .slide-content {
+      width: 100%;
+      max-width: 1100px;
+      max-height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      animation: slideEnter 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    @keyframes slideEnter {
+      from {
+        opacity: 0;
+        transform: translateY(28px) scale(0.97);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .stagger-1 { animation: popUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.05s both; }
+    .stagger-2 { animation: popUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.14s both; }
+    .stagger-3 { animation: popUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.24s both; }
+    .stagger-4 { animation: popUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.34s both; }
+    .stagger-5 { animation: popUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.44s both; }
+
+    @keyframes popUp {
+      from { opacity: 0; transform: translateY(24px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* --- Side Navigation Arrows --- */
+    .nav-arrow {
+      position: fixed;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 25;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(10, 12, 22, 0.36);
+      backdrop-filter: blur(12px);
+      color: #fff;
+      font-size: 1.5rem;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .nav-arrow:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.22);
+      transform: translateY(-50%) scale(1.08);
+    }
+
+    .nav-arrow:disabled {
+      opacity: 0.18;
+      cursor: default;
+    }
+
+    .nav-prev { left: 18px; }
+    .nav-next { right: 18px; }
+
+    /* Bottom Hint Bar */
+    .hud-bottom {
+      position: fixed;
+      bottom: 14px;
+      left: 0;
+      right: 0;
+      z-index: 25;
+      display: flex;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    .hud-hint {
+      pointer-events: auto;
+      padding: 6px 16px;
+      border-radius: 99px;
+      background: rgba(8, 10, 18, 0.42);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(10px);
+      font-size: 0.78rem;
+      color: var(--ink-soft);
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .kbd {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      font-weight: 800;
+      font-size: 0.72rem;
+      color: #fff;
+    }
+
+    /* --- Wrapped Typography & Pills --- */
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 18px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.15);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      backdrop-filter: blur(10px);
+      font-size: 0.85rem;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      margin-bottom: 18px;
+    }
+
+    .hero-title {
+      font-family: var(--font-display);
+      font-size: clamp(2.5rem, 6.8vw, 5.4rem);
+      font-weight: 800;
+      line-height: 0.98;
+      letter-spacing: -0.03em;
+      text-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+      margin-bottom: 16px;
+    }
+
+    .hero-sub {
+      font-size: clamp(1.05rem, 2.1vw, 1.4rem);
+      color: var(--ink-soft);
+      max-width: 700px;
+      line-height: 1.45;
+      font-weight: 500;
+    }
+
+    .intro-logo-wrap {
+      position: relative;
+      width: 148px;
+      height: 148px;
+      margin-bottom: 24px;
+    }
+
+    .intro-logo-wrap::before,
+    .intro-logo-wrap::after {
+      content: "";
+      position: absolute;
+      inset: -12px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.32);
+      animation: pulseRing 2.6s ease-out infinite;
+    }
+
+    .intro-logo-wrap::after {
+      animation-delay: 1.3s;
+    }
+
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.85; }
+      100% { transform: scale(1.38); opacity: 0; }
+    }
+
+    .intro-logo {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 4px solid rgba(255, 255, 255, 0.85);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+      position: relative;
+      z-index: 2;
+    }
+
+    .cta-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 14px 30px;
+      border-radius: 99px;
+      border: none;
+      font-family: var(--font-body);
+      font-size: 1rem;
+      font-weight: 800;
+      cursor: pointer;
+      text-decoration: none;
+      transition: transform 0.18s ease, box-shadow 0.2s ease, background 0.2s ease;
+    }
+
+    .cta-btn:hover {
+      transform: translateY(-2px) scale(1.03);
+    }
+
+    .cta-white {
+      background: #ffffff;
+      color: #0b0e17;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+    }
+
+    .cta-spotify {
+      background: #1ed760;
+      color: #07150d;
+      box-shadow: 0 12px 30px rgba(30, 215, 96, 0.35);
+    }
+
+    .cta-glass {
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      backdrop-filter: blur(12px);
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin-top: 24px;
+    }
+
+    /* --- Stats Grid Slide --- */
+    .big-stats-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(220px, 1fr));
+      gap: 18px;
+      width: 100%;
+      max-width: 820px;
+      margin-top: 22px;
+    }
+
+    .big-stat-card {
+      background: var(--glass);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(16px);
+      border-radius: 24px;
+      padding: 26px 22px;
+      text-align: left;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .big-stat-num {
+      font-family: var(--font-display);
+      font-size: clamp(2.2rem, 4.8vw, 3.6rem);
+      font-weight: 800;
+      line-height: 1.05;
+      letter-spacing: -0.03em;
+    }
+
+    .big-stat-label {
+      margin-top: 8px;
+      font-size: 0.96rem;
+      color: var(--ink-soft);
+      font-weight: 700;
+    }
+
+    /* --- Top Artists Slide --- */
+    .artist-list {
+      width: 100%;
+      max-width: 780px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 20px;
+    }
+
+    .artist-row {
+      display: grid;
+      grid-template-columns: 52px 1fr auto;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 20px;
+      border-radius: 18px;
+      background: var(--glass);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(14px);
+      text-align: left;
+    }
+
+    .artist-rank {
+      font-family: var(--font-display);
+      font-size: 1.8rem;
+      font-weight: 800;
+      color: rgba(255, 255, 255, 0.92);
+    }
+
+    .artist-name {
+      font-size: 1.2rem;
+      font-weight: 800;
+    }
+
+    .artist-meta {
+      font-size: 0.84rem;
+      color: var(--ink-soft);
+      margin-top: 2px;
+    }
+
+    .artist-bar-track {
+      height: 7px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.14);
+      margin-top: 8px;
+      overflow: hidden;
+    }
+
+    .artist-bar-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #1ed760, #a3e635);
+    }
+
+    .artist-pts {
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    /* --- Awards / Drama Grid --- */
+    .awards-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(260px, 1fr));
+      gap: 16px;
+      width: 100%;
+      max-width: 920px;
+      margin-top: 18px;
+    }
+
+    .awards-grid.cols-3 {
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    }
+
+    .award-tile {
+      background: var(--glass);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(16px);
+      border-radius: 24px;
+      padding: 24px 22px;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .award-badge {
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #fde047;
+    }
+
+    .award-title {
+      font-family: var(--font-display);
+      font-size: clamp(1.25rem, 2.3vw, 1.75rem);
+      font-weight: 800;
+      line-height: 1.18;
+    }
+
+    .award-desc {
+      font-size: 0.92rem;
+      color: var(--ink-soft);
+      line-height: 1.4;
+    }
+
+    /* --- TOP 10 SONG COUNTDOWN PAGE (Hero Feature!) --- */
+    .countdown-watermark {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -52%);
+      font-family: var(--font-display);
+      font-size: min(44vw, 420px);
+      font-weight: 800;
+      line-height: 1;
+      color: rgba(255, 255, 255, 0.06);
+      pointer-events: none;
+      z-index: 2;
+      letter-spacing: -0.06em;
+      user-select: none;
+    }
+
+    .song-stage {
+      display: grid;
+      grid-template-columns: minmax(220px, 310px) minmax(0, 1fr);
+      gap: 38px;
+      align-items: center;
+      width: 100%;
+      max-width: 1020px;
+      text-align: left;
+      background: rgba(8, 10, 20, 0.38);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      backdrop-filter: blur(22px);
+      border-radius: 32px;
+      padding: 34px 38px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.42);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .song-stage.is-winner {
+      border-color: rgba(255, 213, 79, 0.65);
+      box-shadow: 0 30px 100px rgba(255, 213, 79, 0.25), 0 24px 80px rgba(0, 0, 0, 0.5);
+    }
+
+    .song-cover-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      position: relative;
+    }
+
+    .rank-pill-floating {
+      position: absolute;
+      top: -14px;
+      left: -14px;
+      z-index: 4;
+      padding: 10px 18px;
+      border-radius: 18px;
+      font-family: var(--font-display);
+      font-size: 1.75rem;
+      font-weight: 800;
+      background: #ffffff;
+      color: #0b0e17;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+      transform: rotate(-5deg);
+    }
+
+    .rank-pill-floating.gold {
+      background: linear-gradient(135deg, #ffe066, #f59e0b);
+      color: #1c1200;
+      font-size: 2rem;
+    }
+
+    .rank-pill-floating.silver {
+      background: linear-gradient(135deg, #f8fafc, #94a3b8);
+      color: #0f172a;
+    }
+
+    .rank-pill-floating.bronze {
+      background: linear-gradient(135deg, #fdba74, #c2410c);
+      color: #fff;
+    }
+
+    .cover-frame {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 22px;
+      overflow: hidden;
+      background: rgba(0, 0, 0, 0.35);
+      border: 2px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.48);
+      position: relative;
+      display: grid;
+      place-items: center;
+      transition: transform 0.35s ease, box-shadow 0.35s ease;
+    }
+
+    .cover-frame.playing {
+      transform: scale(1.03);
+      box-shadow: 0 0 0 4px rgba(30, 215, 96, 0.65), 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+
+    .cover-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .cover-fallback {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.18), rgba(0, 0, 0, 0.55));
+      font-size: 3.5rem;
+    }
+
+    .song-info-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .song-rank-kicker {
+      font-size: 0.86rem;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.82);
+    }
+
+    .song-title-xl {
+      font-family: var(--font-display);
+      font-size: clamp(1.8rem, 3.8vw, 3.2rem);
+      font-weight: 800;
+      line-height: 1.06;
+      letter-spacing: -0.025em;
+      word-break: break-word;
+    }
+
+    .song-artist-xl {
+      font-size: clamp(1.1rem, 2.2vw, 1.65rem);
+      font-weight: 700;
+      color: var(--ink-soft);
+    }
+
+    .song-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 9px;
+      margin-top: 6px;
+    }
+
+    .stat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      font-size: 0.88rem;
+      font-weight: 700;
+    }
+
+    .stat-pill.highlight {
+      background: rgba(255, 213, 79, 0.2);
+      border-color: rgba(255, 213, 79, 0.5);
+      color: #fef08a;
+    }
+
+    .stat-pill.up {
+      background: rgba(34, 197, 94, 0.2);
+      border-color: rgba(34, 197, 94, 0.5);
+      color: #86efac;
+    }
+
+    .stat-pill.down {
+      background: rgba(248, 113, 113, 0.2);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: #fecaca;
+    }
+
+    .voters-shoutout {
+      margin-top: 4px;
+      font-size: 0.9rem;
+      color: #fef08a;
+      background: rgba(255, 213, 79, 0.12);
+      border: 1px solid rgba(255, 213, 79, 0.35);
+      padding: 9px 14px;
+      border-radius: 14px;
+      line-height: 1.4;
+    }
+
+    /* --- In-Slide Audio Player --- */
+    .recap-player {
+      margin-top: 10px;
+      padding: 14px 16px;
+      border-radius: 18px;
+      background: rgba(0, 0, 0, 0.34);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .play-circle {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      border: none;
+      background: #1ed760;
+      color: #07150d;
+      font-size: 1.2rem;
+      font-weight: 900;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      box-shadow: 0 8px 24px rgba(30, 215, 96, 0.4);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+
+    .play-circle:hover:not(:disabled) {
+      transform: scale(1.08);
+      background: #2ef071;
+    }
+
+    .play-circle:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .player-mid {
+      flex: 1;
+      min-width: 170px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .player-meta-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--ink-soft);
+    }
+
+    .eq-bars {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 3px;
+      height: 14px;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+
+    .eq-bars span {
+      width: 3px;
+      height: 4px;
+      border-radius: 2px;
+      background: #1ed760;
+      transition: height 0.15s ease;
+    }
+
+    .eq-bars.active span {
+      animation: eqBounce 0.65s ease-in-out infinite alternate;
+    }
+    .eq-bars.active span:nth-child(2) { animation-delay: 0.15s; }
+    .eq-bars.active span:nth-child(3) { animation-delay: 0.32s; }
+    .eq-bars.active span:nth-child(4) { animation-delay: 0.08s; }
+
+    @keyframes eqBounce {
+      from { height: 3px; }
+      to { height: 14px; }
+    }
+
+    .player-seek {
+      width: 100%;
+      accent-color: #1ed760;
+      cursor: pointer;
+    }
+
+    .spotify-open-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 16px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.26);
+      color: #fff;
+      font-size: 0.84rem;
+      font-weight: 800;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background 0.18s ease, transform 0.15s ease;
+    }
+
+    .spotify-open-btn:hover {
+      background: rgba(30, 215, 96, 0.25);
+      border-color: rgba(30, 215, 96, 0.7);
+      transform: translateY(-1px);
+    }
+
+    /* --- Drumroll Slide --- */
+    .drumroll-teasers {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin-top: 26px;
+      max-width: 820px;
+    }
+
+    .teaser-chip {
+      padding: 14px 20px;
+      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      backdrop-filter: blur(12px);
+      font-size: 1rem;
+      font-weight: 700;
+    }
+
+    /* --- Final Summary Share Card --- */
+    .summary-poster {
+      width: 100%;
+      max-width: 980px;
+      display: grid;
+      grid-template-columns: 1.35fr 0.95fr;
+      gap: 24px;
+      background: rgba(8, 10, 20, 0.48);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(20px);
+      border-radius: 28px;
+      padding: 26px 28px;
+      text-align: left;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.45);
+    }
+
+    .summary-top10 {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .summary-row {
+      display: grid;
+      grid-template-columns: 36px 1fr auto;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.06);
+      font-size: 0.9rem;
+    }
+
+    .summary-row.top-1 {
+      background: rgba(255, 213, 79, 0.2);
+      border: 1px solid rgba(255, 213, 79, 0.48);
+      font-weight: 800;
+    }
+
+    .summary-rank {
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 0.95rem;
+    }
+
+    .summary-song {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .summary-pts {
+      font-weight: 800;
+      color: var(--ink-soft);
+      font-size: 0.82rem;
+    }
+
+    .summary-side {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .summary-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .summary-header img {
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid rgba(255, 255, 255, 0.65);
+    }
+
+    .summary-mini-stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .mini-box {
+      padding: 12px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .mini-box-val {
+      font-family: var(--font-display);
+      font-size: 1.35rem;
+      font-weight: 800;
+    }
+
+    .mini-box-lbl {
+      font-size: 0.75rem;
+      color: var(--ink-soft);
+      margin-top: 2px;
+    }
+
+    /* --- State / Auth / Empty Cards --- */
+    .state-card {
+      max-width: 560px;
+      width: 100%;
+      padding: 36px 32px;
+      border-radius: 28px;
+      background: rgba(8, 10, 20, 0.56);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(20px);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .state-input {
+      width: 100%;
+      max-width: 300px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+      font-size: 1rem;
+      font-family: inherit;
+      outline: none;
+    }
+
+    .state-input:focus {
+      border-color: #1ed760;
+    }
+
+    .toast-float {
+      position: fixed;
+      bottom: 64px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      padding: 10px 20px;
+      border-radius: 99px;
+      background: #1ed760;
+      color: #06180c;
+      font-weight: 800;
+      font-size: 0.9rem;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+      animation: popUp 0.25s ease both;
+    }
+
+    /* --- Responsive --- */
+    @media (max-width: 860px) {
+      .stage {
+        padding: 94px 18px 66px;
+      }
+      .nav-arrow {
+        width: 40px;
+        height: 40px;
+        font-size: 1.2rem;
+      }
+      .nav-prev { left: 8px; }
+      .nav-next { right: 8px; }
+      .song-stage {
+        grid-template-columns: 1fr;
+        text-align: center;
+        padding: 22px 20px;
+        gap: 18px;
+        overflow-y: auto;
+        max-height: 76vh;
+      }
+      .song-cover-col {
+        max-width: 190px;
+        margin: 0 auto;
+      }
+      .song-pills {
+        justify-content: center;
+      }
+      .recap-player {
+        justify-content: center;
+      }
+      .summary-poster {
+        grid-template-columns: 1fr;
+        max-height: 74vh;
+        overflow-y: auto;
+      }
+      .big-stats-grid,
+      .awards-grid {
+        grid-template-columns: 1fr;
+      }
+      .hud-hint {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-bg" id="stage-bg">
+    <div class="stage-orb orb-1" id="orb-1"></div>
+    <div class="stage-orb orb-2" id="orb-2"></div>
+    <div class="stage-orb orb-3" id="orb-3"></div>
+  </div>
+  <div class="stage-pattern"></div>
+  <canvas id="confetti-canvas"></canvas>
+
+  <!-- Top Story Bars + Presenter HUD -->
+  <header class="hud-top">
+    <div class="story-bars" id="story-bars"></div>
+    <div class="hud-row">
+      <a href="/#results" class="hud-brand">
+        <img src="/static/logo.jpg" alt="Logo" />
+        <span id="hud-title">Boon Song des Jahres 2026 · Recap</span>
+        <span class="demo-pill" id="demo-badge" style="display:none;">🧪 DEMO-VORSCHAU</span>
+      </a>
+
+      <div class="hud-controls">
+        <span class="hud-chip slide-counter" id="slide-counter">1 / 1</span>
+        <button class="hud-chip" id="btn-autoplay" title="Hörproben beim Wechsel auf eine Top-10-Folie automatisch starten">
+          🎵 Auto-Play: AUS
+        </button>
+        <div class="hud-chip vol-chip" title="Lautstärke für alle Hörproben">
+          <button class="vol-btn" id="btn-mute" type="button">🔊</button>
+          <input type="range" id="vol-slider" min="0" max="100" value="40" />
+          <span id="vol-pct">40%</span>
+        </div>
+        <button class="hud-chip" id="btn-fullscreen" title="Vollbild (Taste F)">⛶ Vollbild</button>
+        <a class="hud-chip" href="/#results" title="Zurück zur Auswertung">✕ Beenden</a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Side Navigation -->
+  <button class="nav-arrow nav-prev" id="btn-prev" aria-label="Vorherige Folie">‹</button>
+  <button class="nav-arrow nav-next" id="btn-next" aria-label="Nächste Folie">›</button>
+
+  <!-- Main Stage -->
+  <main class="stage" id="stage"></main>
+
+  <!-- Bottom Keyboard Hints -->
+  <div class="hud-bottom">
+    <div class="hud-hint">
+      <span><span class="kbd">←</span> <span class="kbd">→</span> / <span class="kbd">Leertaste</span> Weiter</span>
+      <span><span class="kbd">P</span> Play/Pause</span>
+      <span><span class="kbd">F</span> Vollbild</span>
+      <span><span class="kbd">C</span> Konfetti</span>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_USER_KEY = "ko_music_participant_v1";
+    const STORAGE_ADMIN_KEY = "ko_music_admin_pw_v1";
+    const STORAGE_VOLUME_KEY = "ko_music_volume_v1";
+
+    // Spotify-Wrapped-Farbpaletten (eine frische Stimmung pro Slide!)
+    const THEMES = {
+      intro: {
+        bg: "linear-gradient(135deg, #0b1220 0%, #162642 45%, #071b14 100%)",
+        o1: "#1ed760", o2: "#ff2e93", o3: "#5865f2",
+      },
+      stats: {
+        bg: "linear-gradient(135deg, #1b0a3c 0%, #3b0764 50%, #0f172a 100%)",
+        o1: "#c084fc", o2: "#22d3ee", o3: "#f43f5e",
+      },
+      artists: {
+        bg: "linear-gradient(135deg, #052e16 0%, #064e3b 50%, #0b1120 100%)",
+        o1: "#1ed760", o2: "#facc15", o3: "#2dd4bf",
+      },
+      drama: {
+        bg: "linear-gradient(135deg, #3b0a18 0%, #581c2c 50%, #111827 100%)",
+        o1: "#fb7185", o2: "#fb923c", o3: "#a855f7",
+      },
+      awards: {
+        bg: "linear-gradient(135deg, #0c1f3f 0%, #1e1b4b 50%, #1e1036 100%)",
+        o1: "#38bdf8", o2: "#f472b6", o3: "#fbbf24",
+      },
+      countdownIntro: {
+        bg: "linear-gradient(135deg, #09090b 0%, #2e1065 55%, #052e16 100%)",
+        o1: "#1ed760", o2: "#a855f7", o3: "#ec4899",
+      },
+      // 10 individuelle Wrapped-Themes für Platz 10 hoch bis Platz 1!
+      rank10: { bg: "linear-gradient(135deg, #0f172a 0%, #1e3a5f 55%, #082f49 100%)", o1: "#38bdf8", o2: "#818cf8", o3: "#2dd4bf" },
+      rank9:  { bg: "linear-gradient(135deg, #1e1b4b 0%, #4c1d95 55%, #172554 100%)", o1: "#a78bfa", o2: "#f472b6", o3: "#60a5fa" },
+      rank8:  { bg: "linear-gradient(135deg, #042f2e 0%, #115e59 55%, #0f172a 100%)", o1: "#2dd4bf", o2: "#a3e635", o3: "#38bdf8" },
+      rank7:  { bg: "linear-gradient(135deg, #3b0764 0%, #86198f 55%, #1e1b4b 100%)", o1: "#f472b6", o2: "#fb923c", o3: "#c084fc" },
+      rank6:  { bg: "linear-gradient(135deg, #431407 0%, #9a3412 55%, #1c1917 100%)", o1: "#fb923c", o2: "#facc15", o3: "#f43f5e" },
+      rank5:  { bg: "linear-gradient(135deg, #052e16 0%, #166534 55%, #0f172a 100%)", o1: "#4ade80", o2: "#22d3ee", o3: "#facc15" },
+      rank4:  { bg: "linear-gradient(135deg, #4c0519 0%, #9f1239 55%, #1e1b4b 100%)", o1: "#fb7185", o2: "#f43f5e", o3: "#a855f7" },
+      rank3:  { bg: "linear-gradient(135deg, #2b1407 0%, #7c2d12 52%, #18181b 100%)", o1: "#f59e0b", o2: "#fb923c", o3: "#fde047" },
+      rank2:  { bg: "linear-gradient(135deg, #0f172a 0%, #334155 52%, #1e293b 100%)", o1: "#e2e8f0", o2: "#38bdf8", o3: "#a5b4fc" },
+      drumroll: { bg: "linear-gradient(135deg, #09090b 0%, #1c1917 55%, #050507 100%)", o1: "#facc15", o2: "#f59e0b", o3: "#ef4444" },
+      rank1:  { bg: "linear-gradient(135deg, #271a03 0%, #713f12 42%, #052e16 100%)", o1: "#ffd54f", o2: "#1ed760", o3: "#fb923c" },
+      summary: { bg: "linear-gradient(135deg, #09131c 0%, #172554 50%, #064e3b 100%)", o1: "#1ed760", o2: "#38bdf8", o3: "#facc15" },
+    };
+
+    const appState = {
+      slides: [],
+      currentIndex: 0,
+      results: null,
+      allSongsMeta: null,
+      isDemo: false,
+      autoPlay: false,
+      volume: Number(localStorage.getItem(STORAGE_VOLUME_KEY) ?? 0.4),
+      lastNonZeroVol: 0.4,
+      audio: null,
+      renderGen: 0,
+      previewCache: new Map(),
+      adminPassword: sessionStorage.getItem(STORAGE_ADMIN_KEY) || "",
+    };
+
+    if (Number.isNaN(appState.volume) || appState.volume < 0 || appState.volume > 1) {
+      appState.volume = 0.4;
+    }
+    appState.lastNonZeroVol = appState.volume > 0 ? appState.volume : 0.4;
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function fmtNum(n) {
+      return Number(n || 0).toLocaleString("de-DE");
+    }
+
+    function formatSec(sec) {
+      if (!Number.isFinite(sec) || sec < 0) return "0:00";
+      const s = Math.floor(sec);
+      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    }
+
+    function songLabel(song) {
+      if (!song) return "Unbekannt";
+      return song.artist ? `${song.artist} – ${song.title}` : song.title;
+    }
+
+    function spotifyUrl(song) {
+      if (song?.spotify_id) return `https://open.spotify.com/track/${song.spotify_id}`;
+      if (song?.url) return song.url;
+      const q = encodeURIComponent(`${song?.artist || ""} ${song?.title || ""}`.trim());
+      return `https://open.spotify.com/search/${q}`;
+    }
+
+    function showToast(msg) {
+      document.querySelectorAll(".toast-float").forEach((el) => el.remove());
+      const el = document.createElement("div");
+      el.className = "toast-float";
+      el.textContent = msg;
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 2600);
+    }
+
+    // --- Volume ---
+    function applyVolume(v) {
+      appState.volume = Math.max(0, Math.min(1, v));
+      if (appState.volume > 0) appState.lastNonZeroVol = appState.volume;
+      localStorage.setItem(STORAGE_VOLUME_KEY, String(appState.volume));
+      if (appState.audio) appState.audio.volume = appState.volume;
+      const pct = Math.round(appState.volume * 100);
+      document.getElementById("vol-slider").value = String(pct);
+      document.getElementById("vol-pct").textContent = `${pct}%`;
+      document.getElementById("btn-mute").textContent = pct === 0 ? "🔇" : pct < 45 ? "🔉" : "🔊";
+    }
+
+    function stopAudio() {
+      if (appState.audio) {
+        try {
+          appState.audio.pause();
+          appState.audio.src = "";
+        } catch {}
+        appState.audio = null;
+      }
+      document.getElementById("cover-frame")?.classList.remove("playing");
+      document.getElementById("eq-bars")?.classList.remove("active");
+      const btn = document.getElementById("recap-play-btn");
+      if (btn) btn.textContent = "▶";
+    }
+
+    // --- Deezer JSONP + Server Preview Lookup (identisch zur Duell-Arena, inkl. HD-Cover) ---
+    function normWords(text) {
+      const cleaned = String(text || "")
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[\(\[][^)\]]*[\)\]]/g, " ")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
+      return new Set(cleaned.split(/\s+/).filter((w) => w.length >= 2));
+    }
+
+    function previewMatches(songArtist, songTitle, candArtist, candTitle) {
+      const sa = normWords(songArtist);
+      const st = normWords(songTitle);
+      const ca = normWords(candArtist);
+      const ct = normWords(candTitle);
+      if (st.size) {
+        let hit = 0;
+        st.forEach((w) => { if (ct.has(w)) hit += 1; });
+        if (hit / st.size < 0.5) return false;
+      }
+      if (sa.size) {
+        let hit = 0;
+        sa.forEach((w) => { if (ca.has(w)) hit += 1; });
+        if (hit / sa.size < 0.5) return false;
+      }
+      return true;
+    }
+
+    function fetchDeezerJsonp(song) {
+      return new Promise((resolve) => {
+        const query = `${song.artist || ""} ${song.title || ""}`.trim();
+        if (!query) return resolve(null);
+        const cb = `__rcDz_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+        const script = document.createElement("script");
+        let done = false;
+        const finish = (val) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          try { delete window[cb]; } catch { window[cb] = undefined; }
+          script.remove();
+          resolve(val);
+        };
+        const timer = setTimeout(() => finish(null), 4500);
+        window[cb] = (payload) => {
+          for (const item of payload?.data || []) {
+            if (!item?.preview) continue;
+            if (previewMatches(song.artist, song.title, item.artist?.name || "", item.title || "")) {
+              return finish({
+                preview_url: item.preview,
+                cover_url: item.album?.cover_big || item.album?.cover_medium || song.thumbnail || "",
+              });
+            }
+          }
+          finish(null);
+        };
+        script.onerror = () => finish(null);
+        script.src = `https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=5&output=jsonp&callback=${cb}`;
+        document.head.appendChild(script);
+      });
+    }
+
+    async function resolvePreview(song) {
+      const cached = appState.previewCache.get(song.id);
+      if (cached && Date.now() - cached._at < 240000) return cached;
+
+      let data = await fetchDeezerJsonp(song);
+      if (!data || !data.preview_url) {
+        try {
+          const res = await fetch(`/api/songs/${song.id}/preview`);
+          if (res.ok) {
+            const srv = await res.json();
+            if (srv && (srv.preview_url || srv.fallback_preview_url || srv.cover_url)) {
+              data = {
+                preview_url: srv.preview_url || srv.fallback_preview_url || "",
+                fallback_preview_url: srv.fallback_preview_url || "",
+                cover_url: srv.cover_url || song.thumbnail || "",
+              };
+            }
+          }
+        } catch {}
+      }
+      const out = {
+        preview_url: data?.preview_url || "",
+        fallback_preview_url: data?.fallback_preview_url || "",
+        cover_url: data?.cover_url || song.thumbnail || "",
+        _at: Date.now(),
+      };
+      if (out.preview_url || out.cover_url) {
+        appState.previewCache.set(song.id, out);
+      }
+      return out;
+    }
+
+    // --- Confetti Engine (für Platz #1!) ---
+    const confettiParticles = [];
+    let confettiAnimId = null;
+
+    function launchConfetti(burstCount = 150) {
+      const canvas = document.getElementById("confetti-canvas");
+      const ctx = canvas.getContext("2d");
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      const colors = ["#ffd54f", "#1ed760", "#ff2e93", "#38bdf8", "#a855f7", "#ffffff", "#fb923c"];
+      for (let i = 0; i < burstCount; i++) {
+        confettiParticles.push({
+          x: Math.random() * canvas.width,
+          y: -20 - Math.random() * canvas.height * 0.45,
+          w: 7 + Math.random() * 8,
+          h: 4 + Math.random() * 6,
+          vx: (Math.random() - 0.5) * 6,
+          vy: 2.5 + Math.random() * 5.2,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 0.24,
+          color: colors[Math.floor(Math.random() * colors.length)],
+          life: 1,
+        });
+      }
+      if (confettiAnimId) return;
+      const tick = () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        for (let i = confettiParticles.length - 1; i >= 0; i--) {
+          const p = confettiParticles[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vy += 0.06;
+          p.rot += p.vrot;
+          if (p.y > canvas.height + 30) {
+            confettiParticles.splice(i, 1);
+            continue;
+          }
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+          ctx.restore();
+        }
+        if (confettiParticles.length > 0) {
+          confettiAnimId = requestAnimationFrame(tick);
+        } else {
+          confettiAnimId = null;
+        }
+      };
+      confettiAnimId = requestAnimationFrame(tick);
+    }
+
+    // --- Count-Up Animation for Big Numbers ---
+    function animateCountUps() {
+      document.querySelectorAll("[data-countup]").forEach((el) => {
+        const target = Number(el.dataset.countup || 0);
+        const suffix = el.dataset.suffix || "";
+        const duration = 900;
+        const start = performance.now();
+        const step = (now) => {
+          const t = Math.min(1, (now - start) / duration);
+          const eased = 1 - Math.pow(1 - t, 3);
+          el.textContent = `${Math.round(target * eased).toLocaleString("de-DE")}${suffix}`;
+          if (t < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+    }
+
+    // --- Theme Switcher ---
+    function setTheme(themeKey) {
+      const th = THEMES[themeKey] || THEMES.intro;
+      document.getElementById("stage-bg").style.background = th.bg;
+      document.getElementById("orb-1").style.background = th.o1;
+      document.getElementById("orb-2").style.background = th.o2;
+      document.getElementById("orb-3").style.background = th.o3;
+    }
+
+    // --- Build Slides from Results Data ---
+    function buildSlides(results, allSongsMeta) {
+      const slides = [];
+      const title = results.title || "Boon Song des Jahres";
+      const lb = results.leaderboard || [];
+      const top10 = lb.slice(0, 10);
+      const an = results.analytics || {};
+      const sum = an.summary || {};
+
+      // 1. Intro
+      slides.push({
+        id: "intro",
+        theme: "intro",
+        render: () => `
+          <div class="slide-content">
+            <div class="intro-logo-wrap stagger-1">
+              <img src="/static/logo.jpg" alt="Logo" class="intro-logo" />
+            </div>
+            <div class="kicker stagger-2">✨ 2026 RECAP · DIE AUSWERTUNG</div>
+            <h1 class="hero-title stagger-3">${esc(title)}</h1>
+            <p class="hero-sub stagger-4">
+              Ein ganzes Jahr Discord-Musik. Alle Plays. Alle KO-Duelle.<br/>
+              Bereit für die große Top-10-Enthüllung?
+            </p>
+            <div class="btn-row stagger-5">
+              <button class="cta-btn cta-spotify" onclick="nextSlide()">▶ Show starten</button>
+            </div>
+          </div>
+        `,
+      });
+
+      // 2. Das Jahr in Zahlen
+      const totalPlays = allSongsMeta?.total_plays || lb.reduce((acc, x) => acc + (x.song?.play_count || 0), 0);
+      const totalUnique = allSongsMeta?.total_songs || lb.length;
+      const tourneyCount = results.real_song_count || lb.length;
+      const decisions = sum.total_decisions || (results.completed_participants * Math.max(1, tourneyCount - 1));
+
+      slides.push({
+        id: "stats",
+        theme: "stats",
+        render: () => `
+          <div class="slide-content">
+            <div class="kicker stagger-1">📊 2026 IN ZAHLEN</div>
+            <h1 class="hero-title stagger-2" style="font-size:clamp(2.1rem,5.2vw,4rem);">Was für ein Musikjahr!</h1>
+            <div class="big-stats-grid stagger-3">
+              <div class="big-stat-card">
+                <div class="big-stat-num" data-countup="${totalPlays}">0</div>
+                <div class="big-stat-label">🔥 Gespielte Songs im Discord (2026)</div>
+              </div>
+              <div class="big-stat-card">
+                <div class="big-stat-num" data-countup="${totalUnique}">0</div>
+                <div class="big-stat-label">🎵 Verschiedene Lieder entdeckt</div>
+              </div>
+              <div class="big-stat-card">
+                <div class="big-stat-num" data-countup="${results.completed_participants}">0</div>
+                <div class="big-stat-label">🗳️ Abgeschlossene Turnierbäume</div>
+              </div>
+              <div class="big-stat-card">
+                <div class="big-stat-num" data-countup="${decisions}">0</div>
+                <div class="big-stat-label">⚔️ Gefällte KO-Entscheidungen</div>
+              </div>
+            </div>
+          </div>
+        `,
+        onMount: animateCountUps,
+      });
+
+      // 3. Top Artists im Turnier
+      const topArtists = (an.top_artists || []).slice(0, 5);
+      if (topArtists.length >= 2) {
+        const artistPts = (a) => Number(a.total_points ?? a.points ?? 0);
+        const maxPts = Math.max(1, artistPts(topArtists[0]) || 1);
+        slides.push({
+          id: "artists",
+          theme: "artists",
+          render: () => `
+            <div class="slide-content">
+              <div class="kicker stagger-1">🎤 EURE TOP ARTISTS</div>
+              <h1 class="hero-title stagger-2" style="font-size:clamp(2rem,4.8vw,3.7rem);">Die stärksten Künstler im Turnier</h1>
+              <div class="artist-list stagger-3">
+                ${topArtists
+                  .map((a, idx) => {
+                    const pts = artistPts(a);
+                    const w = Math.max(8, Math.round((pts / maxPts) * 100));
+                    return `
+                      <div class="artist-row">
+                        <div class="artist-rank">#${idx + 1}</div>
+                        <div>
+                          <div class="artist-name">${esc(a.artist)}</div>
+                          <div class="artist-meta">${a.song_count} Song${a.song_count === 1 ? "" : "s"} im Turnier · Bester Platz: #${a.best_rank}${a.champion_votes ? ` · 👑 ${a.champion_votes}x Platz 1` : ""}</div>
+                          <div class="artist-bar-track"><div class="artist-bar-fill" style="width:${w}%"></div></div>
+                        </div>
+                        <div class="artist-pts">${fmtNum(pts)} Pkt.</div>
+                      </div>
+                    `;
+                  })
+                  .join("")}
+              </div>
+            </div>
+          `,
+        });
+      }
+
+      // 4. Überraschungen & Drama (Underdog / Overhyped / Polarisierenster)
+      const dramaCards = [];
+      if (an.biggest_underdog) {
+        const u = an.biggest_underdog;
+        dramaCards.push(`
+          <div class="award-tile">
+            <div class="award-badge" style="color:#86efac;">🚀 GRÖSSTER UNDERDOG</div>
+            <div class="award-title">${esc(songLabel(u.song))}</div>
+            <div class="award-desc">Von Discord-Seed <strong>#${u.song.seed}</strong> hochgeschossen auf <strong>Platz #${u.rank}</strong> (+${u.seed_delta} Plätze · ${u.points} Pkt.)</div>
+          </div>
+        `);
+      }
+      if (an.biggest_disappointment) {
+        const d = an.biggest_disappointment;
+        dramaCards.push(`
+          <div class="award-tile">
+            <div class="award-badge" style="color:#fda4af;">📉 OVERHYPED IM DISCORD</div>
+            <div class="award-title">${esc(songLabel(d.song))}</div>
+            <div class="award-desc">Im Discord <strong>${d.song.play_count}x</strong> gespielt (Seed #${d.song.seed}), im Turnier abgestürzt auf <strong>Platz #${d.rank}</strong> (${d.seed_delta} Plätze).</div>
+          </div>
+        `);
+      }
+      if (an.most_polarizing) {
+        const p = an.most_polarizing;
+        dramaCards.push(`
+          <div class="award-tile">
+            <div class="award-badge" style="color:#f472b6;">🎭 POLARISIERENDSTER SONG</div>
+            <div class="award-title">${esc(songLabel(p.song))}</div>
+            <div class="award-desc">Pure Hassliebe: Von <strong>Runde ${p.min_round}</strong> bis <strong>Runde ${p.max_round}</strong> war alles dabei!</div>
+          </div>
+        `);
+      }
+      if (dramaCards.length > 0) {
+        slides.push({
+          id: "drama",
+          theme: "drama",
+          render: () => `
+            <div class="slide-content">
+              <div class="kicker stagger-1">⚡ PLOT TWISTS & DRAMA</div>
+              <h1 class="hero-title stagger-2" style="font-size:clamp(2rem,4.8vw,3.7rem);">Die größten Überraschungen</h1>
+              <div class="awards-grid ${dramaCards.length === 3 ? "cols-3" : ""} stagger-3">
+                ${dramaCards.join("")}
+              </div>
+            </div>
+          `,
+        });
+      }
+
+      // 5. Community-Awards (Mainstream / Hipster / Seelenverwandte / Rivalen)
+      const commCards = [];
+      if (an.mainstream_voter) {
+        commCards.push(`
+          <div class="award-tile">
+            <div class="award-badge">🤝 MAINSTREAM-KÖNIG</div>
+            <div class="award-title">${esc(an.mainstream_voter.username)}</div>
+            <div class="award-desc"><strong>${an.mainstream_voter.agreement_pct}%</strong> Übereinstimmung mit dem Server-Ergebnis.</div>
+          </div>
+        `);
+      }
+      if (an.hipster_voter) {
+        commCards.push(`
+          <div class="award-tile">
+            <div class="award-badge" style="color:#a5b4fc;">🦄 HIPSTER-AWARD</div>
+            <div class="award-title">${esc(an.hipster_voter.username)}</div>
+            <div class="award-desc">Nur <strong>${an.hipster_voter.agreement_pct}%</strong> Übereinstimmung — komplett eigener Kopf!</div>
+          </div>
+        `);
+      }
+      if (an.soulmates) {
+        commCards.push(`
+          <div class="award-tile">
+            <div class="award-badge" style="color:#86efac;">💞 MUSIK-SEELENVERWANDTE</div>
+            <div class="award-title">${esc(an.soulmates.user_a)} & ${esc(an.soulmates.user_b)}</div>
+            <div class="award-desc"><strong>${an.soulmates.similarity_pct}%</strong> Geschmacks-Ähnlichkeit über alle Songs!</div>
+          </div>
+        `);
+      }
+      if (an.rivals) {
+        commCards.push(`
+          <div class="award-tile">
+            <div class="award-badge" style="color:#fda4af;">⚔️ GRÖSSTE RIVALEN</div>
+            <div class="award-title">${esc(an.rivals.user_a)} vs. ${esc(an.rivals.user_b)}</div>
+            <div class="award-desc">Nur <strong>${an.rivals.similarity_pct}%</strong> Ähnlichkeit — musikalische Erzfeinde!</div>
+          </div>
+        `);
+      }
+      if (commCards.length > 0) {
+        slides.push({
+          id: "awards",
+          theme: "awards",
+          render: () => `
+            <div class="slide-content">
+              <div class="kicker stagger-1">🏅 COMMUNITY-AWARDS</div>
+              <h1 class="hero-title stagger-2" style="font-size:clamp(2rem,4.8vw,3.7rem);">Euer Geschmacks-Check</h1>
+              <div class="awards-grid stagger-3">${commCards.join("")}</div>
+            </div>
+          `,
+        });
+      }
+
+      // 6. Countdown Intro
+      slides.push({
+        id: "countdown-intro",
+        theme: "countdownIntro",
+        render: () => `
+          <div class="slide-content">
+            <div class="kicker stagger-1">🔥 JETZT WIRD ES ERNST</div>
+            <h1 class="hero-title stagger-2">DIE TOP ${top10.length}</h1>
+            <p class="hero-sub stagger-3">
+              Von Platz <strong>#${top10.length}</strong> Schritt für Schritt hoch bis zum offiziellen<br/>
+              <strong>${esc(title)}</strong>!
+            </p>
+            <div class="btn-row stagger-4">
+              <button class="cta-btn cta-spotify" onclick="enableAutoPlayAndNext()">🔊 Mit Auto-Play starten</button>
+              <button class="cta-btn cta-glass" onclick="nextSlide()">Ohne Auto-Play weiter →</button>
+            </div>
+          </div>
+        `,
+      });
+
+      // 7..15. Top 10 Countdown: Platz 10, 9, 8, 7, 6, 5, 4, 3, 2 (je eine eigene Seite!)
+      const countdownEntries = top10.slice(1).reverse(); // #10 -> #2
+      countdownEntries.forEach((entry, idx) => {
+        const nextCountdownEntry = countdownEntries[idx + 1] || top10[0] || null;
+        slides.push(createSongSlide(entry, results, nextCountdownEntry));
+      });
+
+      // 16. Trommelwirbel vor Platz #1
+      if (top10[0]) {
+        const w = top10[0];
+        slides.push({
+          id: "drumroll",
+          theme: "drumroll",
+          render: () => `
+            <div class="slide-content">
+              <div class="kicker stagger-1">🥁 TROMMELWIRBEL...</div>
+              <h1 class="hero-title stagger-2">UND PLATZ #1 IST...</h1>
+              <p class="hero-sub stagger-3">
+                Letzte Tipps abgeben! Hier sind drei Hinweise auf euren Sieger:
+              </p>
+              <div class="drumroll-teasers stagger-4">
+                <div class="teaser-chip">🔥 <strong>${w.song.play_count}x</strong> im Discord gespielt (Seed #${w.song.seed})</div>
+                <div class="teaser-chip">🏆 <strong>${fmtNum(w.points)} Punkte</strong> (${w.score_pct}%)</div>
+                <div class="teaser-chip">🎯 <strong>${w.win_rate}%</strong> aller Duelle gewonnen${w.champion_votes ? ` · 👑 ${w.champion_votes}x Platz 1` : ""}</div>
+              </div>
+              <div class="btn-row stagger-5">
+                <button class="cta-btn cta-white" onclick="nextSlide()">👑 Sieger enthüllen!</button>
+              </div>
+            </div>
+          `,
+          onMount: () => {
+            // Schon mal Cover & Hörprobe für Platz #1 im Hintergrund vorladen!
+            resolvePreview(w.song);
+          },
+        });
+
+        // 17. Platz #1 — DER SIEGER!
+        slides.push(createSongSlide(w, results, null, true));
+      }
+
+      // 18. Zusammenfassung / Share-Card
+      slides.push({
+        id: "summary",
+        theme: "summary",
+        render: () => `
+          <div class="slide-content">
+            <div class="kicker stagger-1">🎉 RECAP ZUSAMMENFASSUNG</div>
+            <div class="summary-poster stagger-2">
+              <div class="summary-top10">
+                <div style="font-weight:800;font-size:0.86rem;letter-spacing:0.1em;text-transform:uppercase;color:var(--ink-soft);margin-bottom:4px;">
+                  TOP ${top10.length} · ${esc(title)}
+                </div>
+                ${top10
+                  .map((e) => {
+                    const medal = e.rank === 1 ? "🥇" : e.rank === 2 ? "🥈" : e.rank === 3 ? "🥉" : `#${e.rank}`;
+                    return `
+                      <div class="summary-row ${e.rank === 1 ? "top-1" : ""}">
+                        <span class="summary-rank">${medal}</span>
+                        <span class="summary-song">${esc(songLabel(e.song))}</span>
+                        <span class="summary-pts">${fmtNum(e.points)} Pkt.</span>
+                      </div>
+                    `;
+                  })
+                  .join("")}
+              </div>
+
+              <div class="summary-side">
+                <div>
+                  <div class="summary-header">
+                    <img src="/static/logo.jpg" alt="Logo" />
+                    <div>
+                      <div style="font-family:var(--font-display);font-weight:800;font-size:1.25rem;">${esc(title)}</div>
+                      <div style="font-size:0.84rem;color:var(--ink-soft);">2026 Community Recap</div>
+                    </div>
+                  </div>
+                  <div class="summary-mini-stats" style="margin-top:16px;">
+                    <div class="mini-box">
+                      <div class="mini-box-val">${fmtNum(totalPlays)}</div>
+                      <div class="mini-box-lbl">Discord Plays</div>
+                    </div>
+                    <div class="mini-box">
+                      <div class="mini-box-val">${fmtNum(results.completed_participants)}</div>
+                      <div class="mini-box-lbl">Teilnehmer</div>
+                    </div>
+                    <div class="mini-box">
+                      <div class="mini-box-val">${an.biggest_underdog ? `+${an.biggest_underdog.seed_delta}` : "—"}</div>
+                      <div class="mini-box-lbl">Bester Underdog</div>
+                    </div>
+                    <div class="mini-box">
+                      <div class="mini-box-val">${an.mainstream_voter ? esc(an.mainstream_voter.username) : "—"}</div>
+                      <div class="mini-box-lbl">Mainstream-König</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <button class="cta-btn cta-spotify" style="padding:11px 18px;font-size:0.9rem;" onclick="copyTop10Spotify()">🎧 Top 10 Spotify-Links kopieren</button>
+                  <button class="cta-btn cta-glass" style="padding:11px 18px;font-size:0.9rem;" onclick="copyDiscordSummary()">📋 Ergebnis für Discord kopieren</button>
+                  <div style="display:flex;gap:8px;">
+                    <button class="cta-btn cta-glass" style="flex:1;padding:10px 14px;font-size:0.85rem;" onclick="goToSlide(0)">🔄 Nochmal</button>
+                    <a class="cta-btn cta-white" style="flex:1;padding:10px 14px;font-size:0.85rem;" href="/#results">📊 Auswertung</a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `,
+      });
+
+      return slides;
+    }
+
+    function createSongSlide(entry, results, preloadNextEntry, isWinner = false) {
+      const rank = entry.rank;
+      const song = entry.song;
+      const delta = (song.seed || rank) - rank;
+      const deltaHtml =
+        delta > 0
+          ? `<span class="stat-pill up">▲ +${delta} vs. Discord-Seed #${song.seed}</span>`
+          : delta < 0
+          ? `<span class="stat-pill down">▼ ${delta} vs. Discord-Seed #${song.seed}</span>`
+          : `<span class="stat-pill">═ Exakt Seed #${song.seed}</span>`;
+
+      const pillClass = rank === 1 ? "gold" : rank === 2 ? "silver" : rank === 3 ? "bronze" : "";
+      const kickerText =
+        rank === 1
+          ? "👑 OFFIZIELLER BOON SONG DES JAHRES 2026"
+          : rank === 2
+          ? "🥈 VIZE-CHAMPION · PLATZ 2"
+          : rank === 3
+          ? "🥉 PODIUM · PLATZ 3"
+          : `TOP 10 COUNTDOWN · PLATZ ${rank}`;
+
+      // Wer hat diesen Song auf Platz 1 gewählt?
+      const votersWhoCrowned = (results.participant_winners || [])
+        .filter((pw) => pw.winner_song && pw.winner_song.id === song.id)
+        .map((pw) => pw.username);
+
+      const votersHtml =
+        votersWhoCrowned.length > 0
+          ? `<div class="voters-shoutout">👑 Auf Platz 1 gewählt von: <strong>${votersWhoCrowned.map(esc).join(", ")}</strong></div>`
+          : "";
+
+      return {
+        id: `rank-${rank}`,
+        theme: `rank${rank}`,
+        song,
+        render: () => `
+          <div class="countdown-watermark">#${rank}</div>
+          <div class="slide-content">
+            <div class="song-stage ${isWinner ? "is-winner" : ""} stagger-1">
+              <div class="song-cover-col">
+                <div class="rank-pill-floating ${pillClass}">${rank === 1 ? "👑 #1" : `#${rank}`}</div>
+                <div class="cover-frame" id="cover-frame">
+                  ${
+                    song.thumbnail
+                      ? `<img src="${esc(song.thumbnail)}" alt="${esc(song.title)}" id="cover-img" />`
+                      : `<div class="cover-fallback" id="cover-fallback">🎵</div>`
+                  }
+                </div>
+              </div>
+
+              <div class="song-info-col">
+                <div class="song-rank-kicker stagger-1">${kickerText}</div>
+                <h1 class="song-title-xl stagger-2">${esc(song.title)}</h1>
+                <div class="song-artist-xl stagger-2">${esc(song.artist || "Unbekannter Künstler")}</div>
+
+                <div class="song-pills stagger-3">
+                  <span class="stat-pill highlight">🏆 ${fmtNum(entry.points)} Punkte (${entry.score_pct}%)</span>
+                  ${entry.champion_votes ? `<span class="stat-pill highlight">👑 ${entry.champion_votes}x Platz 1</span>` : ""}
+                  <span class="stat-pill">🎯 ${entry.win_rate}% Siege (${entry.match_wins}–${entry.match_losses})</span>
+                  <span class="stat-pill">🔥 ${song.play_count}x im Discord</span>
+                  ${deltaHtml}
+                </div>
+
+                ${votersHtml}
+
+                <div class="recap-player stagger-4">
+                  <button class="play-circle" id="recap-play-btn" type="button" disabled title="Hörprobe abspielen (Taste P)">▶</button>
+                  <div class="player-mid">
+                    <div class="player-meta-row">
+                      <span>
+                        <span class="eq-bars" id="eq-bars"><span></span><span></span><span></span><span></span></span>
+                        <span id="recap-player-status">Lade Hörprobe...</span>
+                      </span>
+                      <span id="recap-player-time">0:00 / 0:30</span>
+                    </div>
+                    <input type="range" class="player-seek" id="recap-player-seek" min="0" max="100" value="0" disabled />
+                  </div>
+                  <a class="spotify-open-btn" href="${esc(spotifyUrl(song))}" target="_blank" rel="noopener">🎧 Spotify</a>
+                </div>
+
+                ${
+                  isWinner
+                    ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;">
+                         <button class="cta-btn cta-glass" style="padding:10px 18px;font-size:0.86rem;" onclick="launchConfetti(140)">🎉 Mehr Konfetti!</button>
+                         <button class="cta-btn cta-white" style="padding:10px 18px;font-size:0.86rem;" onclick="nextSlide()">📋 Zur Top-10-Übersicht →</button>
+                       </div>`
+                    : ""
+                }
+              </div>
+            </div>
+          </div>
+        `,
+        onMount: async (gen) => {
+          if (isWinner) {
+            launchConfetti(180);
+            setTimeout(() => {
+              if (appState.renderGen === gen) launchConfetti(110);
+            }, 900);
+          }
+
+          // Nächsten Countdown-Song im Hintergrund vorladen
+          if (preloadNextEntry?.song) {
+            resolvePreview(preloadNextEntry.song);
+          }
+
+          const data = await resolvePreview(song);
+          if (appState.renderGen !== gen) return;
+
+          // Cover aktualisieren, falls HD-Cover von Deezer/iTunes da ist
+          if (data.cover_url) {
+            const frame = document.getElementById("cover-frame");
+            if (frame) {
+              frame.innerHTML = `<img src="${esc(data.cover_url)}" alt="${esc(song.title)}" id="cover-img" />`;
+            }
+          }
+
+          const playBtn = document.getElementById("recap-play-btn");
+          const statusEl = document.getElementById("recap-player-status");
+          const timeEl = document.getElementById("recap-player-time");
+          const seekEl = document.getElementById("recap-player-seek");
+          const eqEl = document.getElementById("eq-bars");
+          const coverFrame = document.getElementById("cover-frame");
+
+          const url = data.preview_url || data.fallback_preview_url;
+          if (!url) {
+            if (statusEl) statusEl.textContent = "Keine 30s-Hörprobe — nutze den Spotify-Button";
+            if (playBtn) playBtn.disabled = true;
+            return;
+          }
+
+          const audio = new Audio();
+          audio.src = url;
+          audio.preload = "auto";
+          audio.volume = appState.volume;
+          appState.audio = audio;
+
+          if (playBtn) playBtn.disabled = false;
+          if (seekEl) seekEl.disabled = false;
+          if (statusEl) statusEl.textContent = "Bereit · Taste P oder ▶ zum Abspielen";
+
+          audio.addEventListener("loadedmetadata", () => {
+            if (timeEl) timeEl.textContent = `0:00 / ${formatSec(audio.duration || 30)}`;
+          });
+          audio.addEventListener("timeupdate", () => {
+            const dur = audio.duration || 30;
+            if (seekEl && dur > 0) seekEl.value = String((audio.currentTime / dur) * 100);
+            if (timeEl) timeEl.textContent = `${formatSec(audio.currentTime)} / ${formatSec(dur)}`;
+          });
+          audio.addEventListener("play", () => {
+            if (playBtn) playBtn.textContent = "⏸";
+            if (statusEl) statusEl.textContent = "Spielt Hörprobe...";
+            eqEl?.classList.add("active");
+            coverFrame?.classList.add("playing");
+          });
+          audio.addEventListener("pause", () => {
+            if (playBtn) playBtn.textContent = "▶";
+            if (statusEl) statusEl.textContent = "Pausiert";
+            eqEl?.classList.remove("active");
+            coverFrame?.classList.remove("playing");
+          });
+          audio.addEventListener("ended", () => {
+            if (playBtn) playBtn.textContent = "▶";
+            if (statusEl) statusEl.textContent = "Hörprobe beendet · Nochmal abspielen";
+            eqEl?.classList.remove("active");
+            coverFrame?.classList.remove("playing");
+          });
+
+          const togglePlay = () => {
+            if (!appState.audio) return;
+            if (appState.audio.paused) {
+              appState.audio.play().catch(() => {
+                if (statusEl) statusEl.textContent = "Klicke ▶ zum Starten (Browser-Autoplay)";
+              });
+            } else {
+              appState.audio.pause();
+            }
+          };
+
+          playBtn?.addEventListener("click", togglePlay);
+          seekEl?.addEventListener("input", () => {
+            if (appState.audio && appState.audio.duration) {
+              appState.audio.currentTime = (Number(seekEl.value) / 100) * appState.audio.duration;
+            }
+          });
+
+          if (appState.autoPlay) {
+            audio.play().catch(() => {
+              if (statusEl) statusEl.textContent = "Klicke ▶ zum Abspielen";
+            });
+          }
+        },
+      };
+    }
+
+    // --- Render Slide ---
+    function renderSlideBars() {
+      const wrap = document.getElementById("story-bars");
+      wrap.innerHTML = appState.slides
+        .map((s, i) => {
+          const cls = i < appState.currentIndex ? "done" : i === appState.currentIndex ? "active" : "";
+          return `<div class="story-bar ${cls}" data-idx="${i}" title="Folie ${i + 1}"></div>`;
+        })
+        .join("");
+      wrap.querySelectorAll(".story-bar").forEach((el) => {
+        el.addEventListener("click", () => goToSlide(Number(el.dataset.idx)));
+      });
+    }
+
+    function renderCurrentSlide() {
+      stopAudio();
+      appState.renderGen += 1;
+      const gen = appState.renderGen;
+      const slide = appState.slides[appState.currentIndex];
+      if (!slide) return;
+
+      setTheme(slide.theme);
+      renderSlideBars();
+
+      document.getElementById("slide-counter").textContent = `${appState.currentIndex + 1} / ${appState.slides.length}`;
+      document.getElementById("btn-prev").disabled = appState.currentIndex <= 0;
+      document.getElementById("btn-next").disabled = appState.currentIndex >= appState.slides.length - 1;
+
+      const stage = document.getElementById("stage");
+      stage.innerHTML = slide.render();
+
+      if (typeof slide.onMount === "function") {
+        slide.onMount(gen);
+      }
+    }
+
+    function goToSlide(idx) {
+      if (!appState.slides.length) return;
+      appState.currentIndex = Math.max(0, Math.min(appState.slides.length - 1, idx));
+      renderCurrentSlide();
+    }
+
+    function nextSlide() {
+      if (appState.currentIndex < appState.slides.length - 1) {
+        goToSlide(appState.currentIndex + 1);
+      }
+    }
+
+    function prevSlide() {
+      if (appState.currentIndex > 0) {
+        goToSlide(appState.currentIndex - 1);
+      }
+    }
+
+    function setAutoPlay(on) {
+      appState.autoPlay = Boolean(on);
+      const btn = document.getElementById("btn-autoplay");
+      btn.textContent = appState.autoPlay ? "🎵 Auto-Play: AN" : "🎵 Auto-Play: AUS";
+      btn.classList.toggle("active-toggle", appState.autoPlay);
+    }
+
+    function enableAutoPlayAndNext() {
+      setAutoPlay(true);
+      nextSlide();
+    }
+
+    // --- Copy Helpers on Summary Slide ---
+    async function copyTop10Spotify() {
+      const top10 = (appState.results?.leaderboard || []).slice(0, 10);
+      const urls = top10.map((e) => e.song?.spotify_id ? `https://open.spotify.com/track/${e.song.spotify_id}` : "").filter(Boolean);
+      if (!urls.length) return showToast("Keine Spotify-Links gefunden.");
+      try {
+        await navigator.clipboard.writeText(urls.join("\n"));
+        showToast(`🎧 ${urls.length} Spotify-Links kopiert! In Spotify Desktop mit Strg+V einfügen.`);
+      } catch {
+        showToast("Kopieren fehlgeschlagen.");
+      }
+    }
+
+    async function copyDiscordSummary() {
+      const text = appState.results?.discord_markdown || "";
+      if (!text) return showToast("Keine Zusammenfassung verfügbar.");
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("📋 Discord-Ergebnis kopiert!");
+      } catch {
+        showToast("Kopieren fehlgeschlagen.");
+      }
+    }
+
+    // --- Client-Side Demo Preview (nur für lokalen Test, schreibt NICHTS in die DB!) ---
+    async function startDemoPreview() {
+      try {
+        const res = await fetch("/api/tournament");
+        const t = await res.json();
+        const songs = (t.songs_by_seed || []).slice(0, 82);
+        if (songs.length < 10) {
+          showToast("Zu wenige Songs geladen.");
+          return;
+        }
+        // Deterministische aber realistische Beispiel-Auswertung mit den echten 82 Songs
+        const picked = songs.slice(0, 20);
+        // Ein bisschen mischen, damit auch Underdogs & Overhyped sichtbar sind
+        const order = [0, 2, 1, 5, 3, 9, 4, 14, 6, 18, 7, 8, 10, 11, 12, 13, 15, 16, 17, 19]
+          .filter((i) => i < picked.length)
+          .map((i) => picked[i]);
+
+        const mockPoints = [138, 124, 115, 102, 94, 88, 79, 73, 66, 61, 52, 46, 41, 37, 33, 28, 24, 19, 14, 9];
+        const mockChamps = [4, 2, 2, 1, 1, 0, 0, 0, 0, 0];
+        const lb = order.map((song, i) => ({
+          rank: i + 1,
+          song,
+          points: mockPoints[i] || Math.max(5, 40 - i * 2),
+          score_pct: Math.round(((mockPoints[i] || 10) / 210) * 100),
+          champion_votes: mockChamps[i] || 0,
+          win_rate: Math.max(32, 92 - i * 4),
+          match_wins: Math.max(8, 52 - i * 2),
+          match_losses: Math.min(25, 4 + i * 2),
+        }));
+
+        const demoResults = {
+          title: t.title || "Boon Song des Jahres",
+          real_song_count: songs.length,
+          completed_participants: 10,
+          overall_winner: lb[0],
+          leaderboard: lb,
+          participant_winners: [
+            { username: "Robin", winner_song: lb[0].song },
+            { username: "Max", winner_song: lb[0].song },
+            { username: "Lukas", winner_song: lb[0].song },
+            { username: "Sven", winner_song: lb[0].song },
+            { username: "Anna", winner_song: lb[1].song },
+            { username: "Tim", winner_song: lb[1].song },
+            { username: "Jan", winner_song: lb[2].song },
+            { username: "Lisa", winner_song: lb[2].song },
+            { username: "Nico", winner_song: lb[3].song },
+            { username: "Kai", winner_song: lb[4].song },
+          ],
+          analytics: {
+            summary: { total_decisions: 810, upset_rate: 31.4, avg_consensus_agreement: 74.2, unique_champions: 5 },
+            biggest_underdog: { ...lb[7], seed_delta: (lb[7].song.seed || 15) - 8 },
+            biggest_disappointment: { ...lb[12], seed_delta: (lb[12].song.seed || 4) - 13 },
+            most_polarizing: { song: lb[5].song, min_round: 1, max_round: 6, std_dev: 2.1 },
+            mainstream_voter: { username: "Robin", agreement_pct: 84.6 },
+            hipster_voter: { username: "Kai", agreement_pct: 51.2 },
+            soulmates: { user_a: "Max", user_b: "Lukas", similarity_pct: 88.4 },
+            rivals: { user_a: "Kai", user_b: "Anna", similarity_pct: 36.1 },
+            top_artists: lb.slice(0, 5).map((e) => ({
+              artist: e.song.artist || "Unbekannt",
+              total_points: e.points,
+              song_count: 1,
+              best_rank: e.rank,
+              champion_votes: e.champion_votes,
+            })),
+          },
+          discord_markdown: `🏆 **${t.title || "Boon Song des Jahres"} — Demo-Vorschau**\n🥇 **${songLabel(lb[0].song)}**`,
+        };
+
+        appState.isDemo = true;
+        document.getElementById("demo-badge").style.display = "inline-flex";
+        appState.results = demoResults;
+        appState.slides = buildSlides(demoResults, appState.allSongsMeta);
+        goToSlide(0);
+      } catch (err) {
+        showToast(`Demo-Fehler: ${err.message}`);
+      }
+    }
+
+    // --- Locked / Empty UI ---
+    function renderLocked(reason) {
+      setTheme("intro");
+      document.getElementById("story-bars").innerHTML = "";
+      document.getElementById("slide-counter").textContent = "🔒";
+      document.getElementById("stage").innerHTML = `
+        <div class="state-card">
+          <div style="font-size:3rem;">🔒</div>
+          <h2 style="font-family:var(--font-display);font-size:1.8rem;">Auswertung noch gesperrt</h2>
+          <p style="color:var(--ink-soft);line-height:1.5;">${esc(reason)}</p>
+          <p style="font-size:0.86rem;color:var(--ink-muted);">Als Host/Admin kannst du die Recap-Show trotzdem direkt freischalten (z. B. zum Streamen im Discord):</p>
+          <form id="recap-admin-form" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:100%;">
+            <input type="password" id="recap-admin-pw" class="state-input" placeholder="Admin-Passwort eingeben..." autocomplete="current-password" />
+            <button type="submit" class="cta-btn cta-spotify" style="padding:12px 22px;">🔓 Entsperren</button>
+          </form>
+          <a href="/" class="cta-btn cta-glass" style="padding:10px 20px;font-size:0.88rem;margin-top:6px;">← Zurück zur Startseite</a>
+        </div>
+      `;
+      document.getElementById("recap-admin-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const pw = document.getElementById("recap-admin-pw").value;
+        appState.adminPassword = pw;
+        sessionStorage.setItem(STORAGE_ADMIN_KEY, pw);
+        await loadAndStart();
+      });
+    }
+
+    function renderEmpty() {
+      setTheme("intro");
+      document.getElementById("story-bars").innerHTML = "";
+      document.getElementById("slide-counter").textContent = "⏳";
+      document.getElementById("stage").innerHTML = `
+        <div class="state-card">
+          <div style="font-size:3rem;">⏳</div>
+          <h2 style="font-family:var(--font-display);font-size:1.8rem;">Noch keine abgeschlossenen Votes</h2>
+          <p style="color:var(--ink-soft);line-height:1.5;">
+            Sobald das erste Mitglied seinen Turnierbaum abgeschlossen hat, läuft hier automatisch euer echtes 2026 Recap!
+          </p>
+          <div class="btn-row" style="margin-top:8px;">
+            <button class="cta-btn cta-spotify" onclick="startDemoPreview()">🧪 Demo-Vorschau mit echten Songs testen</button>
+            <a href="/" class="cta-btn cta-glass">← Zurück</a>
+          </div>
+        </div>
+      `;
+    }
+
+    // --- Boot ---
+    async function loadAndStart() {
+      applyVolume(appState.volume);
+      document.getElementById("stage").innerHTML = `<div class="state-card"><div style="font-size:2.4rem;">✨</div><h2>Lade Recap...</h2></div>`;
+
+      // Statische 2026-Gesamtstats (optional, 0 DB-Last)
+      try {
+        const metaRes = await fetch("/static/all_songs_2026.json");
+        if (metaRes.ok) appState.allSongsMeta = await metaRes.json();
+      } catch {}
+
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("demo") === "1") {
+        await startDemoPreview();
+        return;
+      }
+
+      let participantId = "";
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_USER_KEY) || "null");
+        if (saved?.id) participantId = saved.id;
+      } catch {}
+
+      const headers = {};
+      if (appState.adminPassword) headers["X-Admin-Password"] = appState.adminPassword;
+
+      const url = participantId
+        ? `/api/results?participant_id=${encodeURIComponent(participantId)}`
+        : "/api/results";
+
+      try {
+        const res = await fetch(url, { headers });
+        const data = await res.json();
+
+        if (data.locked) {
+          renderLocked(data.lock_reason || "Die Auswertung ist aktuell noch gesperrt.");
+          return;
+        }
+        if (!data.completed_participants || !(data.leaderboard || []).length) {
+          renderEmpty();
+          return;
+        }
+
+        appState.isDemo = false;
+        document.getElementById("demo-badge").style.display = "none";
+        document.getElementById("hud-title").textContent = `${data.title || "Boon Song des Jahres"} · 2026 Recap`;
+        appState.results = data;
+        appState.slides = buildSlides(data, appState.allSongsMeta);
+        goToSlide(0);
+      } catch (err) {
+        document.getElementById("stage").innerHTML = `<div class="state-card"><h2>Fehler beim Laden</h2><p>${esc(err.message)}</p></div>`;
+      }
+    }
+
+    // --- Controls & Shortcuts ---
+    document.getElementById("btn-prev").addEventListener("click", prevSlide);
+    document.getElementById("btn-next").addEventListener("click", nextSlide);
+    document.getElementById("btn-autoplay").addEventListener("click", () => setAutoPlay(!appState.autoPlay));
+    document.getElementById("vol-slider").addEventListener("input", (e) => applyVolume(Number(e.target.value) / 100));
+    document.getElementById("btn-mute").addEventListener("click", () => {
+      if (appState.volume > 0) applyVolume(0);
+      else applyVolume(appState.lastNonZeroVol || 0.4);
+    });
+    document.getElementById("btn-fullscreen").addEventListener("click", () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea") return;
+
+      if (e.key === "ArrowRight" || e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        nextSlide();
+      } else if (e.key === "ArrowLeft" || e.key === "Backspace") {
+        e.preventDefault();
+        prevSlide();
+      } else if (e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        document.getElementById("recap-play-btn")?.click();
+      } else if (e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        document.getElementById("btn-fullscreen")?.click();
+      } else if (e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        document.getElementById("btn-mute")?.click();
+      } else if (e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        launchConfetti(130);
+      }
+    });
+
+    // Touch Swipe Support (Mobile)
+    let touchStartX = null;
+    document.addEventListener("touchstart", (e) => {
+      touchStartX = e.changedTouches[0]?.clientX ?? null;
+    }, { passive: true });
+    document.addEventListener("touchend", (e) => {
+      if (touchStartX === null) return;
+      const dx = (e.changedTouches[0]?.clientX ?? touchStartX) - touchStartX;
+      touchStartX = null;
+      if (Math.abs(dx) > 55) {
+        if (dx < 0) nextSlide();
+        else prevSlide();
+      }
+    }, { passive: true });
+
+    loadAndStart();
+  </script>
+</body>
+</html>

@@ -1026,6 +1026,7 @@ function renderPersonalWinner() {
   `;
   const playerWrap = document.getElementById("pw-player");
   playerWrap.innerHTML = buildEmbedIframe(winner, false);
+  refreshWinnerTopBanner();
 }
 
 // --- Bracket View ---
@@ -1227,6 +1228,88 @@ function renderBracket() {
   }
 }
 
+// --- Spoilerfreie Sieger-Leiste ganz oben ---
+const WINNER_BANNER_DISMISS_KEY = "ko_winner_banner_dismissed_v1";
+
+function renderWinnerTopBanner(res, isPreview = false) {
+  const banner = document.getElementById("winner-top-banner");
+  if (!banner) return;
+
+  if (!res || res.locked || !res.overall_winner || !res.completed_participants) {
+    banner.classList.add("hidden");
+    return;
+  }
+
+  const dismissToken = `recap:${res.completed_participants}`;
+  if (!isPreview && sessionStorage.getItem(WINNER_BANNER_DISMISS_KEY) === dismissToken) {
+    banner.classList.add("hidden");
+    return;
+  }
+
+  const pillEl = document.getElementById("winner-top-pill");
+  const songEl = document.getElementById("winner-top-song");
+  const metaEl = document.getElementById("winner-top-meta");
+  const recapEl = document.getElementById("winner-top-recap");
+  const resultsBtn = document.getElementById("winner-top-results");
+  const closeBtn = document.getElementById("winner-top-close");
+
+  const recapUrl = isPreview ? "/recap?demo=1" : "/recap";
+  if (pillEl) {
+    pillEl.textContent = "👑 Boon Song des Jahres 2026";
+  }
+  if (songEl) {
+    songEl.textContent = "Die Auswertung ist da — schau dir jetzt den Top-10-Countdown an!";
+    songEl.href = recapUrl;
+  }
+  if (metaEl) {
+    metaEl.textContent = `(${res.completed_participants} ${res.completed_participants === 1 ? "Teilnehmer" : "Teilnehmer"} ausgewertet)`;
+  }
+  if (recapEl) {
+    recapEl.href = recapUrl;
+  }
+  if (resultsBtn) {
+    resultsBtn.onclick = () => switchView("results");
+  }
+  if (closeBtn) {
+    closeBtn.onclick = () => {
+      sessionStorage.setItem(WINNER_BANNER_DISMISS_KEY, dismissToken);
+      banner.classList.add("hidden");
+    };
+  }
+
+  banner.classList.remove("hidden");
+}
+
+async function refreshWinnerTopBanner() {
+  const banner = document.getElementById("winner-top-banner");
+  if (!banner) return;
+
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("preview_winner") === "1") {
+    const firstSong = (state.tournament?.songs_by_seed || [])[0];
+    if (firstSong) {
+      renderWinnerTopBanner(
+        {
+          locked: false,
+          completed_participants: 10,
+          overall_winner: { song: firstSong, points: 138, champion_votes: 4 },
+        },
+        true
+      );
+      return;
+    }
+  }
+
+  try {
+    const query = state.participant ? `?participant_id=${encodeURIComponent(state.participant.id)}` : "";
+    const headers = state.adminPassword ? { "X-Admin-Password": state.adminPassword } : {};
+    const res = await api(`/api/results${query}`, { headers });
+    renderWinnerTopBanner(res, false);
+  } catch {
+    banner.classList.add("hidden");
+  }
+}
+
 // --- Results View ---
 async function loadAndRenderResults() {
   const lockedBox = document.getElementById("results-locked");
@@ -1242,6 +1325,7 @@ async function loadAndRenderResults() {
     const headers = state.adminPassword ? { "X-Admin-Password": state.adminPassword } : {};
     const res = await api(`/api/results${query}`, { headers });
     state.results = res;
+    renderWinnerTopBanner(res, false);
 
     if (res.locked) {
       document.getElementById("results-lock-reason").textContent = res.lock_reason;
@@ -1632,6 +1716,41 @@ async function loadAdminOverview() {
   const drawSel = document.getElementById("cfg-draw-mode");
   if (drawSel) drawSel.value = data.settings.draw_mode || "random";
 
+  // Live-Schnellsteuerung (Voting & Auswertung unabhängig schaltbar)
+  const isClosed = (data.settings.status || "open") === "closed";
+  const revealVal = String(data.settings.reveal_results ?? "1");
+  const isResultsPublic = revealVal === "2" || (revealVal === "1" && isClosed);
+  const badgesEl = document.getElementById("admin-live-badges");
+  if (badgesEl) {
+    const votingBadge = isClosed
+      ? `<span class="badge badge-pink">🔴 Voting geschlossen</span>`
+      : `<span class="badge" style="color:#86efac;border-color:rgba(59,165,93,.5)">🟢 Voting offen</span>`;
+    const revealBadge =
+      revealVal === "0"
+        ? `<span class="badge badge-gold">🔒 Auswertung gesperrt (nur Admin)</span>`
+        : isResultsPublic
+        ? `<span class="badge" style="color:#86efac;border-color:rgba(59,165,93,.5)">🌍 Auswertung & Recap für alle sichtbar</span>`
+        : `<span class="badge badge-blurple">✅ Auswertung nach eigenem Abschluss sichtbar</span>`;
+    badgesEl.innerHTML = `${votingBadge} ${revealBadge}`;
+  }
+
+  const btnVoting = document.getElementById("btn-toggle-voting");
+  if (btnVoting) {
+    btnVoting.dataset.nextStatus = isClosed ? "open" : "closed";
+    btnVoting.textContent = isClosed ? "🟢 Voting wieder öffnen" : "🔴 Voting schließen";
+    btnVoting.className = isClosed ? "btn btn-secondary" : "btn btn-danger";
+  }
+
+  const btnReveal = document.getElementById("btn-toggle-reveal");
+  if (btnReveal) {
+    const showUnlock = revealVal !== "2";
+    btnReveal.dataset.nextReveal = showUnlock ? "2" : "0";
+    btnReveal.textContent = showUnlock
+      ? "🌍 Auswertung & Recap für alle anzeigen"
+      : "🔒 Auswertung sperren (nur Admin)";
+    btnReveal.className = showUnlock ? "btn btn-primary" : "btn btn-secondary";
+  }
+
   const botConfigured = state.tournament?.discord_bot_configured;
   const dbLabel = data.db_backend ? ` · Datenbank: <strong>${esc(data.db_backend)}</strong>` : "";
   document.getElementById("discord-status-box").innerHTML = botConfigured
@@ -1907,6 +2026,61 @@ function bindEvents() {
       });
       toast("Einstellungen gespeichert!", "success");
       await loadTournament();
+      await loadAdminOverview();
+      refreshWinnerTopBanner();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // 1-Klick-Schnellschalter: Voting schließen / öffnen (ohne Auswertung automatisch freizuschalten!)
+  document.getElementById("btn-toggle-voting")?.addEventListener("click", async (e) => {
+    const nextStatus = e.currentTarget.dataset.nextStatus || "closed";
+    try {
+      const payload = { status: nextStatus };
+      // Wenn der Admin das Voting schließt und bisher Modus "1" aktiv war, fragen/sicherstellen:
+      // Falls noch "1" (nach Abschluss sichtbar), automatisch auf "0" (gesperrt) setzen, damit nichts ungewollt geleakt wird!
+      const curReveal = document.getElementById("cfg-reveal")?.value;
+      if (nextStatus === "closed" && curReveal === "1") {
+        payload.reveal_results = "0";
+      }
+      await api("/api/admin/settings", {
+        method: "PUT",
+        headers: { "X-Admin-Password": state.adminPassword },
+        body: JSON.stringify(payload),
+      });
+      toast(
+        nextStatus === "closed"
+          ? "🔴 Voting geschlossen! Auswertung bleibt gesperrt, bis du sie freischaltest."
+          : "🟢 Voting wieder geöffnet!",
+        "success"
+      );
+      await loadTournament();
+      await loadAdminOverview();
+      refreshWinnerTopBanner();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // 1-Klick-Schnellschalter: Auswertung & Recap für alle anzeigen / sperren
+  document.getElementById("btn-toggle-reveal")?.addEventListener("click", async (e) => {
+    const nextReveal = e.currentTarget.dataset.nextReveal || "2";
+    try {
+      await api("/api/admin/settings", {
+        method: "PUT",
+        headers: { "X-Admin-Password": state.adminPassword },
+        body: JSON.stringify({ reveal_results: nextReveal }),
+      });
+      toast(
+        nextReveal === "2"
+          ? "🌍 Auswertung, Recap & Banner sind jetzt für alle freigeschaltet!"
+          : "🔒 Auswertung & Recap gesperrt (nur noch für dich als Admin sichtbar).",
+        "success"
+      );
+      await loadTournament();
+      await loadAdminOverview();
+      refreshWinnerTopBanner();
     } catch (err) {
       toast(err.message, "error");
     }
@@ -2070,6 +2244,7 @@ function bindEvents() {
   bindEvents();
   try {
     await loadTournament();
+    refreshWinnerTopBanner();
     if (window.location.hash === "#results") {
       switchView("results");
     } else {

@@ -9,7 +9,7 @@ import unicodedata
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -193,8 +193,10 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
             raise HTTPException(status_code=403, detail="Falsches Admin-Passwort.")
 
     # --- Public Tournament API ---
-    @app.get("/api/health")
-    def health_check() -> dict[str, str]:
+    @app.api_route("/api/health", methods=["GET", "HEAD"])
+    def health_check(request: Request) -> Any:
+        if request.method == "HEAD":
+            return Response(status_code=200)
         return {"status": "ok"}
 
     @app.get("/api/tournament")
@@ -407,14 +409,26 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
 
         locked = False
         lock_reason = ""
-        if reveal_mode == "0" and cfg.get("status") == "open" and not is_admin:
-            locked = True
-            lock_reason = "Die Gesamtauswertung wird erst nach Abschluss des Turniers vom Admin freigegeben."
-        elif reveal_mode == "1" and cfg.get("status") == "open" and not is_admin:
-            p = db.get_participant(participant_id) if participant_id else None
-            if not (p and p.get("is_completed")):
+        if not is_admin:
+            if reveal_mode == "0":
                 locked = True
-                lock_reason = "Schließe zuerst deinen eigenen KO-Turnierbaum ab, um die Gesamtauswertung spoilerfrei zu sehen!"
+                if cfg.get("status") == "closed":
+                    lock_reason = (
+                        "Das Voting ist beendet! Die Auswertung und das Recap werden "
+                        "gleich vom Admin freigeschaltet."
+                    )
+                else:
+                    lock_reason = (
+                        "Die Gesamtauswertung bleibt geheim, bis der Admin sie freischaltet."
+                    )
+            elif reveal_mode == "1" and cfg.get("status") == "open":
+                p = db.get_participant(participant_id) if participant_id else None
+                if not (p and p.get("is_completed")):
+                    locked = True
+                    lock_reason = (
+                        "Schließe zuerst deinen eigenen KO-Turnierbaum ab, um die "
+                        "Gesamtauswertung spoilerfrei zu sehen!"
+                    )
 
         slots = db.get_seeded_bracket_slots()
         participants = db.list_participants()
@@ -621,6 +635,10 @@ def create_app(db_path: str | None = None, database_url: str | None = None) -> F
     @app.get("/songs")
     def serve_all_songs() -> FileResponse:
         return FileResponse(str(STATIC_DIR / "songs.html"))
+
+    @app.get("/recap")
+    def serve_recap() -> FileResponse:
+        return FileResponse(str(STATIC_DIR / "recap.html"))
 
     return app
 
